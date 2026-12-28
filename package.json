@@ -1,0 +1,117 @@
+{
+  "name": "titrate",
+  "displayName": "Titrate",
+  "description": "See the AI sessions at work in your project, the files they hold and the skills you can use. A companion for the free Titrate toolkit.",
+  "version": "0.1.0",
+  "publisher": "invincible2511",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "files": ["dist/extension.cjs", "media", "CHANGELOG.md", "LICENSE"],
+  "homepage": "https://invincible2511.github.io/titrate/",
+  "repository": { "type": "git", "url": "https://github.com/invincible2511/titrate-vscode.git" },
+  "bugs": "https://github.com/invincible2511/titrate-vscode/issues",
+  "icon": "media/icon.png",
+  "galleryBanner": { "color": "#1a3cf0", "theme": "dark" },
+  "categories": ["AI", "Other"],
+  "keywords": ["ai agents", "claude code", "multi agent", "sessions", "skills"],
+  "engines": { "vscode": "^1.100.0" },
+  "extensionKind": ["workspace"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Titrate runs a program in your folder, so it does nothing until you trust the folder."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "Titrate needs the files on a disk."
+    }
+  },
+  "main": "./dist/extension.cjs",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "configuration": {
+      "title": "Titrate",
+      "properties": {
+        "titrate.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Full path of the `titrate` command. Leave it empty to look on PATH and in the usual install folders."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [{ "id": "titrate", "title": "Titrate", "icon": "media/titrate.svg" }]
+    },
+    "views": {
+      "titrate": [{ "id": "titrate.sessions", "name": "AI sessions", "icon": "media/titrate.svg", "contextualTitle": "Titrate" }]
+    },
+    "viewsWelcome": [
+      {
+        "view": "titrate.sessions",
+        "when": "workspaceFolderCount == 0",
+        "contents": "Open a folder to see the AI sessions at work in it.\n[Open folder](command:vscode.openFolder)"
+      },
+      {
+        "view": "titrate.sessions",
+        "when": "titrate.state == missing",
+        "contents": "The Titrate command was not found on this computer.\n[Install Titrate](command:titrate.install)\nThis types the install command in a terminal. Nothing runs until you press Enter there.\n[Look again](command:titrate.refresh)\nInstalled somewhere else? [Set its path](command:workbench.action.openSettings?%5B%22titrate.path%22%5D)."
+      },
+      {
+        "view": "titrate.sessions",
+        "when": "titrate.state == ready && workspaceFolderCount != 0",
+        "contents": "No AI sessions have joined in this project.\nSessions show up here once they share their work through Titrate. [How to turn that on](https://invincible2511.github.io/titrate/how-to/work-in-several-sessions/)\n[Set up Titrate](command:titrate.setup)\n[Search skills](command:titrate.searchSkills)\n[Open dashboard](command:titrate.dashboard)"
+      }
+    ],
+    "commands": [
+      { "command": "titrate.refresh", "category": "Titrate", "title": "Refresh", "icon": "$(refresh)" },
+      { "command": "titrate.searchSkills", "category": "Titrate", "title": "Search skills", "icon": "$(search)" },
+      { "command": "titrate.searchNotes", "category": "Titrate", "title": "Search notes" },
+      { "command": "titrate.dashboard", "category": "Titrate", "title": "Open dashboard", "icon": "$(dashboard)" },
+      { "command": "titrate.setup", "category": "Titrate", "title": "Set up Titrate" },
+      { "command": "titrate.install", "category": "Titrate", "title": "Install Titrate" },
+      { "command": "titrate.deleteSession", "category": "Titrate", "title": "Delete session", "icon": "$(trash)" },
+      { "command": "titrate.purgeSession", "category": "Titrate", "title": "Purge session", "icon": "$(flame)" }
+    ],
+    "menus": {
+      "commandPalette": [
+        { "command": "titrate.install", "when": "titrate.state == missing" },
+        { "command": "titrate.deleteSession", "when": "false" },
+        { "command": "titrate.purgeSession", "when": "false" }
+      ],
+      "view/title": [
+        { "command": "titrate.searchSkills", "when": "view == titrate.sessions", "group": "navigation@1" },
+        { "command": "titrate.dashboard", "when": "view == titrate.sessions", "group": "navigation@2" },
+        { "command": "titrate.refresh", "when": "view == titrate.sessions", "group": "navigation@3" },
+        { "command": "titrate.searchNotes", "when": "view == titrate.sessions", "group": "1_more@1" },
+        { "command": "titrate.setup", "when": "view == titrate.sessions", "group": "1_more@2" }
+      ],
+      "view/item/context": [
+        { "command": "titrate.deleteSession", "when": "view == titrate.sessions && viewItem == session", "group": "inline@1" },
+        { "command": "titrate.purgeSession", "when": "view == titrate.sessions && viewItem =~ /^(session|deleted)$/", "group": "inline@2" },
+        { "command": "titrate.deleteSession", "when": "view == titrate.sessions && viewItem == session", "group": "1_session@1" },
+        { "command": "titrate.purgeSession", "when": "view == titrate.sessions && viewItem =~ /^(session|deleted)$/", "group": "1_session@2" }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --platform=node --target=node20 --format=cjs --external:vscode --outfile=dist/extension.cjs",
+    "check": "tsc && eslint .",
+    "test": "node --test test/core.test.ts",
+    "test:vscode": "npm run build && node test/vscode.ts",
+    "vscode:prepublish": "npm run build",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@types/node": "^22.20.8",
+    "@types/vscode": "~1.100.0",
+    "@vscode/test-electron": "^4.0.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0"
+  }
+}
