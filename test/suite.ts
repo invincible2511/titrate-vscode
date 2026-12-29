@@ -1,9 +1,11 @@
 // Runs inside VS Code, started by vscode.ts.
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { Shown } from "../src/extension.ts";
+import { readOwn, writeOwn } from "../src/install.ts";
 import { calls, claims, until, writeState } from "./fake.ts";
 
 const box = process.env.TEST_BOX ?? "";
@@ -192,12 +194,63 @@ const tests: [string, () => Promise<void>][] = [
     await run("refresh");
     assert.equal(shown?.view.message, "");
   }],
-  ["install is typed into a terminal and not run", async () => {
+  ["install says what it does, and does nothing without a yes", async () => {
+    if (real) return;
+    const settings = vscode.workspace.getConfiguration("titrate");
+    const command = settings.get<string>("path");
+    const old = process.env.PATH;
+    seen.said.length = 0;
     await run("install");
-    const typed = () => (fs.existsSync(path.join(box, "typed.txt")) ? fs.readFileSync(path.join(box, "typed.txt"), "utf8") : "");
-    await until("it is typed", () => /install\.(ps1 \| iex"|sh \| sh)/.test(typed()), 60);
-    await new Promise((r) => setTimeout(r, 1000));
-    assert.doesNotMatch(typed(), /[\r\n]/);
+    assert.deepEqual(seen.said, ["Titrate is installed already."]);
+    assert.ok(!seen.modals.some((m) => m.text.startsWith("Install")));
+    try {
+      process.env.PATH = "";
+      await settings.update("path", "", vscode.ConfigurationTarget.Global);
+      await run("refresh");
+      assert.equal(shown?.bar.text.includes("warning"), false);
+      seen.modals.length = 0;
+      seen.answer = undefined;
+      await run("install");
+      const asks = seen.modals.at(-1);
+      assert.ok(asks);
+      assert.equal(asks.text, "Install Titrate on this computer?");
+      for (const words of [/PyPI/, /uv and Python/, /astral\.sh/, /your PATH/, /1,500 tokens/, /no telemetry/, /If you remove this extension/, /MIT licence and the privacy policy/]) {
+        assert.match(asks.detail, words);
+      }
+      assert.deepEqual(fs.readdirSync(path.join(box, "home")).filter((f) => /titrate|uv|\.local/i.test(f)), []);
+    } finally {
+      process.env.PATH = old;
+      await settings.update("path", command, vscode.ConfigurationTarget.Global);
+    }
+    await run("refresh");
+    assert.equal(lines().length, 1);
+  }],
+  ["remove leaves a Titrate alone that the extension did not install", async () => {
+    if (real) return;
+    const before = calls(state).length;
+    seen.said.length = 0;
+    await run("remove");
+    assert.match(seen.said.at(-1) ?? "", /not installed by this extension/);
+    assert.ok(!calls(state).slice(before).some((c) => c.args.includes("uninstall")));
+  }],
+  ["what the script needs after a removal follows the setting", async () => {
+    if (real) return;
+    const mark = path.join(box, "mark");
+    const kept = () => readOwn(process.env, os.homedir());
+    fs.writeFileSync(mark, "now");
+    writeOwn({ agreed: "now", extension: "0.2.0", titrate: path.join(box, "bin", "none"), uv: "uv", mark, connected: true, remove: true,
+      editors: [box], env: {} }, process.env, os.homedir());
+    const settings = vscode.workspace.getConfiguration("titrate");
+    try {
+      await settings.update("removeWithExtension", false, vscode.ConfigurationTarget.Global);
+      await until("it is switched off", () => kept()?.remove === false, 20);
+      assert.equal(kept()?.editors.length, 2);
+      assert.ok(kept()?.env.PATH);
+      await settings.update("removeWithExtension", undefined, vscode.ConfigurationTarget.Global);
+      await until("it is switched on", () => kept()?.remove === true, 20);
+    } finally {
+      writeOwn(undefined, process.env, os.homedir());
+    }
   }],
   ["set up runs titrate install in a terminal, and shares sessions only when that is ticked", async () => {
     if (real) return;

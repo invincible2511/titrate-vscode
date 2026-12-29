@@ -41,6 +41,17 @@ export function findCommand(setting: string, workspace: string[], env: NodeJS.Pr
     : {};
 }
 
+/** Another program, on PATH or in the usual folders given, but never one that lies in the open folder. */
+export function findProgram(name: string, usual: (string | undefined)[], workspace: string[], env: NodeJS.ProcessEnv): string | undefined {
+  const folders = [...pathFolders(env), ...usual.filter((f) => f !== undefined).filter(isLocal)];
+  return folders.map((f) => path.join(f, name)).find((f) => usable(f) && !isInAny(workspace, f));
+}
+
+/** PATH without the open folder and anything in it. */
+export function safePath(workspace: string[], env: NodeJS.ProcessEnv): string {
+  return pathFolders(env).filter((f) => !workspace.includes(f) && !isInAny(workspace, f)).join(path.delimiter);
+}
+
 /** Absolute folders only: a relative one would mean a folder of the project. A network folder could ask for a sign-in. */
 function pathFolders(env: NodeJS.ProcessEnv): string[] {
   return (env.PATH ?? "").split(path.delimiter).map((f) => f.replace(/^"(.*)"$/, "$1")).filter(isLocal);
@@ -145,7 +156,7 @@ const TIMEOUT = 30_000; // long, because the computer may be busy with builds of
 const MAX_OUTPUT = 8 * 1024 * 1024;
 const running = new Set<ChildProcess>();
 
-export function start(command: Command, args: string[], cwd: string): ChildProcess {
+export function start(command: Command, args: string[], cwd: string, env: NodeJS.ProcessEnv = {}): ChildProcess {
   const child = spawn(command.file, [...command.first, ...args], {
     cwd,
     windowsHide: true,
@@ -153,7 +164,7 @@ export function start(command: Command, args: string[], cwd: string): ChildProce
     detached: !WINDOWS,
     stdio: ["ignore", "pipe", "pipe"],
     // Without this, Windows looks for programs in the current folder first.
-    env: { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" },
+    env: { ...process.env, ...env, NoDefaultCurrentDirectoryInExePath: "1" },
   });
   running.add(child);
   child.once("exit", () => running.delete(child));
@@ -175,9 +186,10 @@ export function stopAll(): void {
 }
 
 /** What the command printed. A failure, a timeout or far too much output is an Error with one clean line for the user. */
-export function run(command: Command, args: string[], cwd: string, timeout = TIMEOUT): Promise<string> {
+export function run(command: Command, args: string[], cwd: string, timeout = TIMEOUT,
+  { name = "Titrate", log, env }: { name?: string; log?: (text: string) => void; env?: NodeJS.ProcessEnv } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = start(command, args, cwd);
+    const child = start(command, args, cwd, env);
     let size = 0;
     const out: Buffer[] = [];
     const err: Buffer[] = [];
@@ -190,15 +202,16 @@ export function run(command: Command, args: string[], cwd: string, timeout = TIM
       stop(child);
       end(problem);
     };
-    const timer = setTimeout(() => giveUp(`Titrate did not answer within ${timeout / 1000} seconds.`), timeout);
+    const timer = setTimeout(() => giveUp(`${name} did not answer within ${timeout / 1000} seconds.`), timeout);
     const keep = (parts: Buffer[]) => (data: Buffer) => {
       size += data.length;
-      if (size > MAX_OUTPUT) giveUp("Titrate printed far more than expected.");
+      log?.(data.toString("utf8"));
+      if (size > MAX_OUTPUT) giveUp(`${name} printed far more than expected.`);
       else parts.push(data);
     };
     child.stdout?.on("data", keep(out));
     child.stderr?.on("data", keep(err));
-    child.once("error", (error) => end(`Titrate could not be started: ${plain(error.message)}`));
+    child.once("error", (error) => end(`${name} could not be started: ${plain(error.message)}`));
     child.once("close", (code) => {
       if (code === 0) {
         end();
@@ -206,7 +219,7 @@ export function run(command: Command, args: string[], cwd: string, timeout = TIM
       }
       const said = plain(Buffer.concat(err).toString("utf8")).replace(/^titrate: /, "");
       // `titrate memory read` explains itself in its JSON
-      end(said || jsonError(Buffer.concat(out).toString("utf8")) || `Titrate stopped with code ${String(code)}.`);
+      end(said || jsonError(Buffer.concat(out).toString("utf8")) || `${name} stopped with code ${String(code)}.`);
     });
   });
 }

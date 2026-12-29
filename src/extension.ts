@@ -1,14 +1,14 @@
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import * as core from "./core.ts";
+import { forgetGone, install, placesIn, readOwn, remove as removeTitrate, writeOwn, type Own, type Place } from "./install.ts";
 
 const VISIBLE_EVERY = 15_000;
 const HIDDEN_EVERY = 60_000;
 const NOTE_SCHEME = "titrate-note";
-const INSTALL = process.platform === "win32"
-  ? 'powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/invincible2511/titrate/main/install.ps1 | iex"'
-  : "curl -LsSf https://raw.githubusercontent.com/invincible2511/titrate/main/install.sh | sh";
+const PRIVACY = "https://github.com/invincible2511/titrate-vscode/blob/main/PRIVACY.md";
 
 type State =
   | { kind: "ready"; command: core.Command }
@@ -69,7 +69,10 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
 
   async function find(): Promise<State> {
     const setting = vscode.workspace.getConfiguration("titrate").get<string>("path", "").trim();
-    const found = core.findCommand(setting, folders(), process.env, os.homedir());
+    const look = (file: string) => core.findCommand(file, folders(), process.env, os.homedir());
+    let found = look(setting);
+    const { titrate } = own() ?? {};
+    if (!("command" in found) && !found.problem && titrate && fs.existsSync(titrate)) found = look(titrate); // in an unusual place
     if (!("command" in found)) return found.problem ? { kind: "problem", text: found.problem } : { kind: "missing" };
     const { command } = found;
     const which = [command.file, ...command.first].join("\n");
@@ -101,10 +104,121 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
       } else if (state.kind === "problem") {
         void vscode.window.showErrorMessage(state.text);
       } else if (await vscode.window.showErrorMessage("The Titrate command was not found on this computer.", "Install Titrate")) {
-        install();
+        await agreeAndInstall();
       }
     } catch (error) {
       void vscode.window.showErrorMessage(message(error));
+    }
+  }
+
+  // ---- Installing and removing Titrate
+
+  const editor = path.dirname(context.extensionPath);
+  const own = () => readOwn(process.env, os.homedir());
+  const removes = () => vscode.workspace.getConfiguration("titrate").get("removeWithExtension", true);
+  let output: vscode.OutputChannel | undefined;
+  let busy = false;
+
+  /** One long job at a time, with its steps in a message and everything the programs print in the output panel. */
+  async function job(again: () => Promise<void>, work: (tell: (step: string) => void, log: (text: string) => void) => Promise<void>): Promise<boolean> {
+    if (busy) {
+      void vscode.window.showInformationMessage("Titrate is being installed or removed. Wait until that has ended.");
+      return false;
+    }
+    busy = true; // nothing else starts Titrate meanwhile, because Windows cannot replace or delete a program that runs
+    await refreshing;
+    const channel = (output ??= vscode.window.createOutputChannel("Titrate"));
+    try {
+      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Titrate" }, (progress) =>
+        work((step) => progress.report({ message: step }), (text) => channel.append(text)));
+      return true;
+    } catch (error) {
+      channel.appendLine(message(error));
+      void vscode.window.showErrorMessage(message(error), "Try again", "Show details").then((answer) => {
+        if (answer === "Try again") void again();
+        else if (answer) channel.show();
+      });
+      return false;
+    } finally {
+      busy = false;
+      checked = "";
+      await refreshAgain();
+    }
+  }
+
+  async function agreeAndInstall(): Promise<void> {
+    const state = await find();
+    if (state.kind !== "missing" && own()?.connected !== false) { // never replaces one that is there
+      void vscode.window.showInformationMessage(state.kind === "ready" ? "Titrate is installed already." : state.text);
+      return;
+    }
+    if (folders().some((f) => core.isInside(f, path.join(os.homedir(), ".local", "bin")))) {
+      void vscode.window.showInformationMessage(
+        "Your home folder is open, and programs inside the open folder are not run. Open the folder of a project, then install Titrate there.");
+      return;
+    }
+    const agree = "Agree and install";
+    const detail = [
+      "This downloads Titrate from PyPI, and first uv and Python if you do not have them. uv comes from astral.sh and adds its folder to " +
+        "your PATH. All are free and open source.",
+      "Then it connects the AI tools it finds on this computer, such as Claude Code and Cursor, by adding Titrate to their settings. Skills, memory, session sharing and overload protection are on, which adds about 1,500 tokens to each AI " +
+        "session. You can switch parts off in the dashboard.",
+      "Your notes and settings stay on this computer. There is no telemetry and no account.",
+      "If you remove this extension, Titrate goes too. Your notes stay. You can change that in the settings.",
+      "By continuing you agree to the MIT licence and the privacy policy.",
+    ].join("\n\n");
+    const answer = await vscode.window.showInformationMessage("Install Titrate on this computer?", { modal: true, detail }, agree, "Read the privacy policy");
+    if (answer !== agree) {
+      if (answer) void vscode.env.openExternal(vscode.Uri.parse(PRIVACY));
+      return;
+    }
+    await installAgreed();
+  }
+
+  async function installAgreed(): Promise<void> {
+    const { version } = context.extension.packageJSON as { version: string };
+    const done = await job(installAgreed, (tell, log) =>
+      install(place(), { extension: version, remove: removes(), editors: [editor] }, tell, log));
+    if (!done) return;
+    const open = "Open dashboard";
+    if (await vscode.window.showInformationMessage("Titrate is ready. Restart your AI tools to use it.", open)) await openDashboard();
+  }
+
+  async function removeAll(): Promise<void> {
+    const installed = own();
+    if (!installed) {
+      void vscode.window.showInformationMessage(
+        "Titrate was not installed by this extension, so remove it in a terminal: titrate uninstall. It also says how to remove the program.");
+      return;
+    }
+    const [keep, all] = ["Remove, keep settings and data", "Remove settings and data too"];
+    const answer = await vscode.window.showWarningMessage("Remove Titrate from this computer?", {
+      modal: true,
+      detail: "Your AI tools stop using Titrate, and the program is removed. Close your AI tools first. Your notes stay in any case. " +
+        "This extension stays until you remove it.",
+    }, keep, all);
+    if (answer !== keep && answer !== all) return;
+    if (await job(removeAll, async (tell, log) => {
+      tell("Removing...");
+      core.stopAll(); // the dashboard
+      await removeTitrate(place(), installed, { deleteData: answer === all }, log);
+    })) void vscode.window.showInformationMessage("Titrate was removed. Your notes were kept.");
+  }
+
+  /** Keeps up to date what the script needs that runs when the extension is gone. */
+  function remember(change: Partial<Own> = {}): void {
+    const installed = own();
+    if (!installed) {
+      forgetGone(process.env, os.homedir());
+      return;
+    }
+    // "Off" counts at every start. "On" does not, because it may only be the default of another editor.
+    const now = { ...installed, ...(removes() ? {} : { remove: false }), ...change, env: placesIn(process.env),
+      editors: [...new Set([...installed.editors, editor])] };
+    try {
+      if (JSON.stringify(now) !== JSON.stringify(installed)) writeOwn(now, process.env, os.homedir());
+    } catch {
+      // another window is writing it; the next start tries again
     }
   }
 
@@ -155,6 +269,7 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
   }
 
   function refresh(): Promise<void> {
+    if (busy) return Promise.resolve();
     refreshing ??= load().finally(() => {
       refreshing = undefined;
       last = Date.now();
@@ -308,7 +423,10 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
   }
 
   const command = (name: string, action: (line?: unknown) => unknown) => vscode.commands.registerCommand(`titrate.${name}`, action);
-  const first = setTimeout(() => void refresh(), 1_000); // starting a program takes time that VS Code needs to start
+  const first = setTimeout(() => {
+    remember();
+    void refresh();
+  }, 1_000); // starting a program takes time that VS Code needs to start
   const timer = setInterval(refreshIfDue, 5_000);
   context.subscriptions.push(
     changed, view, bar,
@@ -318,7 +436,9 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
     command("searchNotes", () => withTitrate(searchNotes)),
     command("dashboard", openDashboard),
     command("setup", () => withTitrate(setup)),
-    command("install", install),
+    command("install", agreeAndInstall),
+    command("remove", removeAll),
+    { dispose: () => output?.dispose() },
     command("deleteSession", (line) => remove(line, false)),
     command("purgeSession", (line) => remove(line, true)),
     view.onDidChangeVisibility(refreshIfDue),
@@ -326,6 +446,7 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
     vscode.workspace.onDidChangeWorkspaceFolders(refreshAgain),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("titrate.path")) void refreshAgain();
+      if (event.affectsConfiguration("titrate.removeWithExtension")) remember({ remove: removes() });
     }),
     vscode.workspace.registerTextDocumentContentProvider(NOTE_SCHEME, {
       provideTextDocumentContent: async (uri) => {
@@ -389,12 +510,6 @@ function claim(session: Line, root: string, c: core.Session["claims"][number], i
   return line;
 }
 
-function install(): void {
-  const terminal = vscode.window.createTerminal("Install Titrate");
-  terminal.show();
-  terminal.sendText(INSTALL, false); // typed, not run: the user presses Enter
-}
-
 interface Item extends vscode.QuickPickItem {
   skill?: core.Skill;
   note?: core.Note;
@@ -452,6 +567,10 @@ function folders(): string[] {
 
 function here(): string {
   return folders()[0] ?? os.homedir();
+}
+
+function place(): Place {
+  return { workspace: folders(), env: process.env, home: os.homedir() };
 }
 
 function message(error: unknown): string {

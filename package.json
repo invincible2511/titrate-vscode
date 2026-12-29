@@ -7,14 +7,16 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "files": ["dist/extension.cjs", "media", "CHANGELOG.md", "LICENSE"],
+  "files": ["dist/extension.cjs", "dist/uninstall.cjs", "media", "CHANGELOG.md", "LICENSE", "PRIVACY.md"],
   "homepage": "https://invincible2511.github.io/titrate/",
   "repository": { "type": "git", "url": "https://github.com/invincible2511/titrate-vscode.git" },
   "bugs": "https://github.com/invincible2511/titrate-vscode/issues",
+  "qna": "https://github.com/invincible2511/titrate-vscode/issues",
+  "pricing": "Free",
   "icon": "media/icon.png",
   "galleryBanner": { "color": "#1a3cf0", "theme": "dark" },
   "categories": ["AI", "Other"],
-  "keywords": ["ai agents", "claude code", "multi agent", "sessions", "skills"],
+  "keywords": ["ai agents", "claude code", "multi agent", "sessions", "skills", "memory", "cursor", "mcp"],
   "engines": { "vscode": "^1.100.0" },
   "extensionKind": ["workspace"],
   "capabilities": {
@@ -38,6 +40,12 @@
           "default": "",
           "scope": "machine",
           "markdownDescription": "Full path of the `titrate` command. Leave it empty to look on PATH and in the usual install folders."
+        },
+        "titrate.removeWithExtension": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "When this extension installed Titrate, remove Titrate too when the extension is removed. Your notes always stay. A Titrate that was there before is never removed."
         }
       }
     },
@@ -56,12 +64,46 @@
       {
         "view": "titrate.sessions",
         "when": "titrate.state == missing",
-        "contents": "The Titrate command was not found on this computer.\n[Install Titrate](command:titrate.install)\nThis types the install command in a terminal. Nothing runs until you press Enter there.\n[Look again](command:titrate.refresh)\nInstalled somewhere else? [Set its path](command:workbench.action.openSettings?%5B%22titrate.path%22%5D)."
+        "contents": "The Titrate command was not found on this computer.\n[Install Titrate](command:titrate.install)\nIt first shows what it would do, and nothing is downloaded until you agree.\n[Look again](command:titrate.refresh)\nInstalled somewhere else? [Set its path](command:workbench.action.openSettings?%5B%22titrate.path%22%5D)."
       },
       {
         "view": "titrate.sessions",
         "when": "titrate.state == ready && workspaceFolderCount != 0",
         "contents": "No AI sessions have joined in this project.\nSessions show up here once they share their work through Titrate. [How to turn that on](https://invincible2511.github.io/titrate/how-to/work-in-several-sessions/)\n[Set up Titrate](command:titrate.setup)\n[Search skills](command:titrate.searchSkills)\n[Open dashboard](command:titrate.dashboard)"
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "start",
+        "title": "Get started with Titrate",
+        "description": "Skills, memory, teamwork and protection for your AI tools.",
+        "steps": [
+          {
+            "id": "install",
+            "title": "Install Titrate",
+            "description": "One button installs it and connects your AI tools. You see what it does first, and nothing is downloaded until you agree.\n[Install Titrate](command:titrate.install)",
+            "media": { "markdown": "media/start-install.md" },
+            "completionEvents": ["onContext:titrate.state == ready"]
+          },
+          {
+            "id": "sessions",
+            "title": "See your AI sessions",
+            "description": "Start a new session in Claude Code. The panel shows it, with the files it works on.\n[Show the panel](command:titrate.sessions.focus)",
+            "media": { "markdown": "media/start-sessions.md" }
+          },
+          {
+            "id": "skills",
+            "title": "Find a skill",
+            "description": "Describe a task in your own words and open the skill that fits. Your AI tools do this by themselves.\n[Search skills](command:titrate.searchSkills)",
+            "media": { "markdown": "media/start-skills.md" }
+          },
+          {
+            "id": "dashboard",
+            "title": "Change what is on",
+            "description": "The dashboard shows your sessions and notes, and has a switch for each part.\n[Open dashboard](command:titrate.dashboard)",
+            "media": { "markdown": "media/start-dashboard.md" }
+          }
+        ]
       }
     ],
     "commands": [
@@ -71,12 +113,12 @@
       { "command": "titrate.dashboard", "category": "Titrate", "title": "Open dashboard", "icon": "$(dashboard)" },
       { "command": "titrate.setup", "category": "Titrate", "title": "Set up Titrate" },
       { "command": "titrate.install", "category": "Titrate", "title": "Install Titrate" },
+      { "command": "titrate.remove", "category": "Titrate", "title": "Remove Titrate from this computer" },
       { "command": "titrate.deleteSession", "category": "Titrate", "title": "Delete session", "icon": "$(trash)" },
       { "command": "titrate.purgeSession", "category": "Titrate", "title": "Purge session", "icon": "$(flame)" }
     ],
     "menus": {
       "commandPalette": [
-        { "command": "titrate.install", "when": "titrate.state == missing" },
         { "command": "titrate.deleteSession", "when": "false" },
         { "command": "titrate.purgeSession", "when": "false" }
       ],
@@ -85,7 +127,8 @@
         { "command": "titrate.dashboard", "when": "view == titrate.sessions", "group": "navigation@2" },
         { "command": "titrate.refresh", "when": "view == titrate.sessions", "group": "navigation@3" },
         { "command": "titrate.searchNotes", "when": "view == titrate.sessions", "group": "1_more@1" },
-        { "command": "titrate.setup", "when": "view == titrate.sessions", "group": "1_more@2" }
+        { "command": "titrate.setup", "when": "view == titrate.sessions", "group": "1_more@2" },
+        { "command": "titrate.remove", "when": "view == titrate.sessions && titrate.state == ready", "group": "2_remove@1" }
       ],
       "view/item/context": [
         { "command": "titrate.deleteSession", "when": "view == titrate.sessions && viewItem == session", "group": "inline@1" },
@@ -96,11 +139,12 @@
     }
   },
   "scripts": {
-    "build": "esbuild src/extension.ts --bundle --platform=node --target=node20 --format=cjs --external:vscode --outfile=dist/extension.cjs",
+    "build": "esbuild src/extension.ts src/uninstall.ts --bundle --platform=node --target=node20 --format=cjs --external:vscode --outdir=dist --out-extension:.js=.cjs",
     "check": "tsc && eslint .",
-    "test": "node --test test/core.test.ts",
+    "test": "node --test test/core.test.ts test/install.test.ts",
     "test:vscode": "npm run build && node test/vscode.ts",
     "vscode:prepublish": "npm run build",
+    "vscode:uninstall": "node ./dist/uninstall.cjs",
     "package": "vsce package --no-dependencies"
   },
   "devDependencies": {

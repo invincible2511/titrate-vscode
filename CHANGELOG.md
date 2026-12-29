@@ -4,6 +4,14 @@ Notable changes to Titrate for VS Code. The format follows [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+
+- Install Titrate with one button. The extension says what it will do and asks you to agree, then installs Titrate and connects your AI tools. No terminal is needed.
+- A walkthrough for the first steps, under Get started with Titrate.
+- Remove Titrate from this computer, a command that disconnects your AI tools and removes the program. Your notes stay.
+- When you remove the extension, the Titrate that it installed goes too, after VS Code has been closed and started again, unless another editor still has the extension. The new setting `titrate.removeWithExtension` turns that off. A Titrate you installed yourself is never removed.
+- Pictures in the description, and a [privacy policy](https://github.com/invincible2511/titrate-vscode/blob/main/PRIVACY.md).
+
 ### Changed
 
 - With Titrate 0.11.0 or newer, sessions show by their title instead of a name such as claude-8fdf.

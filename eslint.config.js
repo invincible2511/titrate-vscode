@@ -17,7 +17,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["test/fake-titrate.cjs"],
+    files: ["test/*.cjs"],
     languageOptions: { sourceType: "commonjs", globals: { require: "readonly", process: "readonly", console: "readonly", setInterval: "readonly", setTimeout: "readonly" } },
   },
 );

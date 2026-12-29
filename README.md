@@ -4,22 +4,50 @@
 
 The extension has no logic of its own: it runs the `titrate` command on your computer and shows the answer.
 
+![The panel in VS Code: three AI sessions by their title, each with the files it is editing](docs/sessions.png)
+
 ## What you get
 
 - **Status bar**: how many AI sessions are at work in this folder, and how many heavy commands are waiting on this computer. Click it to open the panel.
-- **AI sessions panel**: each session with the files it has claimed. Click a file to open it. Only files inside your open folder can be opened.
+- **AI sessions panel**: each session by its title, with the files it has claimed. Click a file to open it. Only files inside your open folder can be opened.
 - **Search skills**: describe your task or type a name, and open the skill that fits.
 - **Search notes**: when Titrate's memory is on, find and read your notes for this project.
-- **Open dashboard**: starts `titrate ui`, which opens in a window of its own or in your browser. It stops when you close VS Code; close its window yourself.
-- **Set up Titrate**: runs `titrate install` in a terminal, with the sharing between sessions if you tick it. Titrate shows what it would change and asks first.
+- **Open dashboard**: opens in a window of its own or in your browser. It stops when you close VS Code; close its window yourself.
+- **Install and set up Titrate** with one button, after you have seen what it does and agreed.
+
+![Search skills: the request "make this SQL query faster" finds sql-pro first](docs/skills.png)
+
+The dashboard shows the same sessions with what each feature costs, and has a switch for every part:
+
+![The Titrate dashboard in a browser](https://raw.githubusercontent.com/invincible2511/titrate/main/docs/assets/dashboard.png)
 
 ## Install
 
 1. Install this extension and open the Titrate panel in the activity bar.
-2. No Titrate yet? Press **Install Titrate**. The install command is typed into a terminal, and nothing runs until you press Enter.
-3. Press **Set up Titrate** to connect your AI tools. Tick **Share work between AI sessions** to see them in the panel.
+2. Press **Install Titrate**, read what it does, and press **Agree and install**.
+3. Restart your AI tools. New sessions show up in the panel.
 
-Sessions appear once they share their work through Titrate, which is off until you turn it on. Start new sessions afterwards. More in [Work in several sessions](https://invincible2511.github.io/titrate/how-to/work-in-several-sessions/).
+![The first steps in VS Code, with the button Install Titrate](docs/start.png)
+
+If the extension finds a Titrate on your computer, it uses that one and installs nothing.
+
+### What Agree and install does
+
+This extension installs other software, and only after you agree:
+
+- It downloads [Titrate](https://pypi.org/project/titrate-ai/) from PyPI.
+- If you do not have them, it first downloads [uv](https://docs.astral.sh/uv/) from astral.sh and Python 3.11 or newer. The uv installer also adds its folder to your PATH.
+- All of them are free and open source.
+- It connects the AI tools it finds on your computer, such as Claude Code and Cursor: it adds Titrate to their settings. Titrate backs up each file that it edits itself. Where a tool has a command for this, as Claude Code and Codex do, it uses that.
+- It switches on skills, memory, session sharing and overload protection. That adds about 1,500 tokens to each AI session, and you can switch parts off in the dashboard.
+
+Every step is written to **Output > Titrate**.
+
+### Removing it
+
+When you remove the extension, the Titrate it installed goes too, the next time VS Code starts. Your notes and settings stay, and so do uv and Python. To keep Titrate, for example for the terminal, switch off **Titrate: Remove With Extension** in the settings first. **Remove Titrate from this computer** in the panel's menu does it at once. A Titrate that you installed yourself is never removed. If you have a second copy like that, run its `titrate install` again afterwards, because all copies share one list of connected tools.
+
+Titrate also stays while another editor on this computer, such as Cursor, still has the extension, and when an AI tool could not be disconnected from it. On Windows a program that is running cannot be deleted. If an AI tool keeps Titrate running for more than ten minutes, only the connections are removed. You can then delete the program with `uv tool uninstall titrate-ai`.
 
 You need VS Code 1.100 and Titrate 0.10.0, or newer. If your Titrate is older, update it the way you installed it: `uv tool upgrade titrate-ai`, `pipx upgrade titrate-ai`, `pip install --upgrade titrate-ai`, `npm install -g titrate-ai@latest`, `brew upgrade titrate` or `scoop update titrate`.
 
@@ -37,21 +65,21 @@ Neither ends the AI session itself, so close it in its own window first. Neither
 
 ## Privacy and safety
 
-- No telemetry, no account, and the extension makes no network connection of its own.
+- No telemetry and no account. The extension uses the internet only when you press **Agree and install**. See the [privacy policy](PRIVACY.md).
 - It does nothing in a folder you have not trusted.
 - It never runs a `titrate` that lies inside your open folder. If you open your whole home folder, that includes the usual place of the command, and the panel says so.
-- Commands are started directly, never through a shell. Text from AI sessions is shown as plain text.
+- Commands are started directly, not through a shell. The one exception is the installer of uv, which is a script. Text from AI sessions is shown as plain text.
 - It asks Titrate for news every 15 seconds while the panel is visible, otherwise once a minute, and only while the window has the focus.
 
 ## What it does not do
 
 - It does not stop or start AI sessions, and it does not lock files.
-- It adds no skills and no tools to your AI tools, so it costs no tokens.
-- It does not connect VS Code's own chat to Titrate. `titrate install` does that.
+- The extension itself adds nothing to your AI sessions, so it costs no tokens. Titrate does, as described above.
 
-## Setting
+## Settings
 
-`titrate.path`: the full path of the `titrate` command, if it is not on PATH or in a usual place. It is a setting for this computer, so a project cannot change it.
+- `titrate.path`: the full path of the `titrate` command, if it is not on PATH or in a usual place. It is a setting for this computer, so a project cannot change it.
+- `titrate.removeWithExtension`: remove the Titrate that this extension installed when the extension is removed. On unless you switch it off.
 
 Questions and ideas are welcome in [issues](https://github.com/invincible2511/titrate-vscode/issues).
 
