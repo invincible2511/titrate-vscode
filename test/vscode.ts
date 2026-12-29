@@ -78,5 +78,5 @@ try {
   }
 } finally {
   fs.rmSync(suite, { force: true });
-  fs.rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  await fs.promises.rm(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
 }

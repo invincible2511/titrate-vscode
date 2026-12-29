@@ -17,7 +17,8 @@ const nodeFolder = path.dirname(process.execPath);
 const PATH = (...folders: string[]) => ({ PATH: [...folders, nodeFolder].join(path.delimiter) });
 const link = (target: string, at: string) => { fs.symlinkSync(target, at, "junction"); };
 
-after(() => { fs.rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); });
+// Not rmSync: in Node 22 that gives up at once when Windows still holds the folder of a program that was just ended.
+after(() => fs.promises.rm(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }));
 
 describe("finding the command", () => {
   const home = folder("home");
