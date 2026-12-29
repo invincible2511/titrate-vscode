@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem privately
+    url: https://github.com/invincible2511/titrate-vscode/security/advisories/new
+    about: Please do not open a public issue for security problems.
+  - name: Titrate itself
+    url: https://github.com/invincible2511/titrate/issues
+    about: For the titrate command, its skills and its documentation.

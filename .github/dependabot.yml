@@ -1,0 +1,24 @@
+# Keeps the pinned GitHub Actions and the build tools current, with grouped pull requests.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: monthly
+    groups:
+      tools:
+        patterns: ["*"]
+    ignore:
+      # The types must match the oldest VS Code in package.json, so they move by hand.
+      - dependency-name: "@types/vscode"
+    commit-message:
+      prefix: build
