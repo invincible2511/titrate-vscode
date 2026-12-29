@@ -1,0 +1,443 @@
+import * as os from "node:os";
+import * as path from "node:path";
+import * as vscode from "vscode";
+import * as core from "./core.ts";
+
+const VISIBLE_EVERY = 15_000;
+const HIDDEN_EVERY = 60_000;
+const NOTE_SCHEME = "titrate-note";
+const INSTALL = process.platform === "win32"
+  ? 'powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/invincible2511/titrate/main/install.ps1 | iex"'
+  : "curl -LsSf https://raw.githubusercontent.com/invincible2511/titrate/main/install.sh | sh";
+
+type State =
+  | { kind: "ready"; command: core.Command }
+  | { kind: "missing" }
+  | { kind: "problem"; text: string };
+
+/** One line in the side panel. Only a session's line has `session`, and only this extension makes these. */
+export class Line extends vscode.TreeItem {
+  children: Line[] = [];
+  session?: { name: string; seen: number; live: boolean; folder: string; project: string };
+
+  constructor(label: string, id: string, icon?: string) {
+    super(label);
+    this.id = id;
+    if (icon) this.iconPath = new vscode.ThemeIcon(icon);
+  }
+
+  holds(children: Line[], open: boolean): this {
+    this.children = children;
+    if (children.length) {
+      this.collapsibleState = open ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed;
+    }
+    return this;
+  }
+}
+
+/** What the tests look at. Nobody else gets it. */
+export interface Shown {
+  view: vscode.TreeView<Line>;
+  bar: vscode.StatusBarItem;
+  lines: () => Line[];
+}
+
+export function activate(context: vscode.ExtensionContext): Shown | undefined {
+  if (!vscode.workspace.isTrusted) {
+    // package.json tells VS Code to keep the extension off here, but a setting of the user's can overrule that.
+    context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(() => void activate(context)));
+    return undefined;
+  }
+  let checked = ""; // the command whose version is known to be new enough
+  let lines: Line[] = [];
+  let refreshing: Promise<void> | undefined;
+  let last = 0;
+
+  const changed = new vscode.EventEmitter<void>();
+  const view = vscode.window.createTreeView<Line>("titrate.sessions", {
+    treeDataProvider: {
+      onDidChangeTreeData: changed.event,
+      getTreeItem: (line) => line,
+      getChildren: (line) => (line ? line.children : lines),
+    },
+  });
+  const bar = vscode.window.createStatusBarItem("titrate.sessions", vscode.StatusBarAlignment.Left);
+  bar.name = "Titrate";
+  bar.command = "titrate.sessions.focus";
+
+  // ---- The command
+
+  async function find(): Promise<State> {
+    const setting = vscode.workspace.getConfiguration("titrate").get<string>("path", "").trim();
+    const found = core.findCommand(setting, folders(), process.env, os.homedir());
+    if (!("command" in found)) return found.problem ? { kind: "problem", text: found.problem } : { kind: "missing" };
+    const { command } = found;
+    const which = [command.file, ...command.first].join("\n");
+    if (which === checked) return { kind: "ready", command };
+    let version;
+    try {
+      version = core.parseVersion(await core.run(command, ["--version"], os.homedir()));
+    } catch (error) {
+      return { kind: "problem", text: message(error) };
+    }
+    if (!version) return { kind: "problem", text: `This is not Titrate: ${core.plain(command.file)}` };
+    if (!version.ok) {
+      return {
+        kind: "problem",
+        text: `Titrate ${version.text} is installed, and this extension needs ${core.MINIMUM_TEXT} or newer. ` +
+          "Update it the way you installed it, for example with: uv tool upgrade titrate-ai",
+      };
+    }
+    checked = which;
+    return { kind: "ready", command };
+  }
+
+  /** Runs something the user asked for, and says so when it cannot be done. */
+  async function withTitrate(action: (command: core.Command) => Promise<void> | void): Promise<void> {
+    try {
+      const state = await find();
+      if (state.kind === "ready") {
+        await action(state.command);
+      } else if (state.kind === "problem") {
+        void vscode.window.showErrorMessage(state.text);
+      } else if (await vscode.window.showErrorMessage("The Titrate command was not found on this computer.", "Install Titrate")) {
+        install();
+      }
+    } catch (error) {
+      void vscode.window.showErrorMessage(message(error));
+    }
+  }
+
+  // ---- Refreshing
+
+  async function load(): Promise<void> {
+    const state = await find();
+    let note = state.kind === "problem" ? state.text : "";
+    const projects: { folder: string; name: string; status: core.Status }[] = [];
+    if (state.kind === "ready") {
+      try {
+        const asked = new Set<string>();
+        for (const folder of folders()) {
+          const root = core.projectRoot(folder);
+          if (asked.has(root)) continue; // two open folders of one project
+          asked.add(root);
+          const status = core.parseStatus(await core.run(state.command, ["coord", "status", "--json"], folder));
+          projects.push({ folder, name: core.plain(path.basename(root)) || root, status });
+        }
+      } catch (error) {
+        checked = ""; // it may have been moved, replaced or removed
+        projects.length = 0;
+        note = message(error);
+      }
+    }
+    if (projects.some((p) => p.status.paused)) {
+      const names = projects.filter((p) => p.status.paused).map((p) => p.name).join(", ");
+      note ||= `You paused the sharing between sessions in ${names}. Carry on with: titrate coord resume`;
+    }
+    const waiting = Math.max(0, ...projects.map((p) => p.status.waiting));
+    const count = projects.reduce((sum, p) => sum + p.status.sessions.length, 0);
+    const failed = note !== "" && !projects.length;
+    // When Titrate is there and only fails to answer, the last answer stays, with the reason above it.
+    if (!failed || state.kind !== "ready") lines = build(projects, waiting);
+    view.message = note;
+    changed.fire();
+    void vscode.commands.executeCommand("setContext", "titrate.state", state.kind);
+
+    const text = failed ? note : [
+      `${some(count, "AI session")} at work in this ${folders().length > 1 ? "workspace" : "folder"}`,
+      ...(waiting ? [`${some(waiting, "heavy command")} waiting on this computer`] : []),
+    ].join(", ");
+    bar.text = failed ? "$(warning) Titrate" : `$(organization) ${count}` + (waiting ? ` $(clock) ${waiting}` : "");
+    bar.tooltip = `Titrate: ${text}`;
+    bar.accessibilityInformation = { label: `Titrate: ${text}` };
+    if (failed || projects.length) bar.show();
+    else bar.hide();
+  }
+
+  function refresh(): Promise<void> {
+    refreshing ??= load().finally(() => {
+      refreshing = undefined;
+      last = Date.now();
+    });
+    return refreshing;
+  }
+
+  /** After a change: an answer that was already on its way may be from before it. */
+  async function refreshAgain(): Promise<void> {
+    await refreshing;
+    await refresh();
+  }
+
+  function refreshIfDue(): void {
+    const every = view.visible ? VISIBLE_EVERY : HIDDEN_EVERY;
+    if (vscode.window.state.focused && Date.now() - last >= every) void refresh();
+  }
+
+  // ---- What the user can do
+
+  async function remove(line: unknown, purge: boolean): Promise<void> {
+    if (!(line instanceof Line) || !line.session) return;
+    const { name, seen, live, folder, project } = line.session;
+    const button = purge ? "Purge session" : "Delete session";
+    const detail = [
+      live
+        ? `It was last active ${ago(seen)}. If it is still open, close it in its own window first: this does not end it.`
+        : "If it is still open, close it in its own window first: this does not end it.",
+      purge
+        ? "Titrate puts the session out, frees its files and erases its messages, its log lines and its hint history. This covers " +
+          "every session in this project that had this name. It cannot be undone."
+        : "Titrate puts the session out and frees its files. What it did stays in the log.",
+      "Your files, your saved notes and the AI tool's own chat history are not touched.",
+    ].join("\n\n");
+    const answer = await vscode.window.showWarningMessage(`${button} "${name}" in ${project}?`, { modal: true, detail }, button);
+    if (answer !== button) return;
+    await withTitrate(async (command) => {
+      try {
+        await core.run(command, purge ? ["coord", "purge", name, "--yes"] : ["coord", "stop", name], folder, 60_000);
+        void vscode.window.showInformationMessage(`Session "${name}" was ${purge ? "purged" : "deleted"}.`);
+      } finally {
+        await refreshAgain();
+      }
+    });
+  }
+
+  function dashboard(command: core.Command): void {
+    const child = core.start(command, ["ui"], here());
+    let said = "";
+    let address: string | undefined;
+    child.stdout?.on("data", (data: Buffer) => {
+      if (address || said.length > 10_000) return;
+      said += data.toString("utf8");
+      address = core.dashboardAddress(said);
+      if (address) void vscode.env.openExternal(vscode.Uri.parse(address, true));
+    });
+    let problem = "";
+    child.stderr?.on("data", (data: Buffer) => (problem = (problem + data.toString("utf8")).slice(-2000)));
+    child.once("error", (error) => void vscode.window.showErrorMessage(`The dashboard did not start: ${core.plain(error.message)}`));
+    child.once("close", (code) => {
+      if (code) void vscode.window.showErrorMessage(`The dashboard stopped: ${core.plain(problem) || `code ${code}`}`);
+    });
+  }
+
+  async function setup(command: core.Command): Promise<void> {
+    // A task shows a terminal, runs the program without a shell and keeps the result on the screen.
+    const task = new vscode.Task(
+      { type: "process" },
+      vscode.workspace.workspaceFolders?.[0] ?? vscode.TaskScope.Global,
+      "Set up Titrate",
+      "Titrate",
+      // Titrate looks for its command on PATH only, so it is told where this one is; npm's launcher has no lasting one.
+      new vscode.ProcessExecution(command.file, command.first.length ? [...command.first, "install"] : ["install", "--exe", command.file],
+        { cwd: here() }),
+    );
+    task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, focus: true, panel: vscode.TaskPanelKind.Dedicated };
+    await vscode.tasks.executeTask(task);
+  }
+
+  function searchSkills(command: core.Command): void {
+    const cwd = here();
+    let all: core.Skill[] | undefined;
+    // Words that start with a dash would be read as an option.
+    const route = async (text: string) => {
+      const words = text.replace(/^[-\s]+/, "");
+      return words.length < 3 ? [] : core.parseSkills(await core.run(command, ["route", "--json", "--candidates", words], cwd));
+    };
+    const item = (skill: core.Skill, best: boolean) => ({ label: skill.name, detail: skill.summary, alwaysShow: best, skill });
+    search("Search skills", "Describe your task, or type a skill's name", async (text) => {
+      all ??= core.parseSkills(await core.run(command, ["list", "--json"], cwd));
+      const best = await route(text);
+      const names = new Set(best.map((s) => s.name));
+      return [
+        ...(best.length ? [heading("Best for this request")] : []),
+        ...best.map((s) => item(s, true)),
+        heading("All skills"),
+        ...all.filter((s) => !names.has(s.name)).map((s) => item(s, false)),
+      ];
+    }, async ({ skill }) => {
+      // The list has no paths, and the search does.
+      const file = skill?.path ?? (await route(`${skill?.name} ${skill?.summary}`)).find((s) => s.name === skill?.name)?.path;
+      if (!file || !core.isSkillFile(file)) throw new Error("Titrate did not say where this skill is. It may be outside the packs you chose.");
+      await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true });
+    });
+  }
+
+  function searchNotes(command: core.Command): void {
+    const cwd = here();
+    let spaces: string[] | undefined;
+    search("Search notes", "Words in your notes for this project", async (text) => {
+      if (text.replace(/\s/g, "").length < 2) return [];
+      spaces ??= core.parseNamespaces(await core.run(command, ["memory", "where", "."], cwd)).map((n) => `--ns=${n}`);
+      const found = core.parseNotes(await core.run(command, ["memory", "read", "search", `--q=${text}`, ...spaces], cwd));
+      return found.map((note) => ({ label: note.title, detail: note.snippet, alwaysShow: true, note }));
+    }, async ({ note }) => {
+      if (!note) return;
+      const name = note.title.replace(/[\\/]/g, " ");
+      const uri = vscode.Uri.from({ scheme: NOTE_SCHEME, path: `/${name}.md`, query: note.id });
+      await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri), { preview: true });
+    });
+  }
+
+  const command = (name: string, action: (line?: unknown) => unknown) => vscode.commands.registerCommand(`titrate.${name}`, action);
+  const first = setTimeout(() => void refresh(), 1_000); // starting a program takes time that VS Code needs to start
+  const timer = setInterval(refreshIfDue, 5_000);
+  context.subscriptions.push(
+    changed, view, bar,
+    { dispose: () => { clearTimeout(first); clearInterval(timer); } },
+    command("refresh", refreshAgain),
+    command("searchSkills", () => withTitrate(searchSkills)),
+    command("searchNotes", () => withTitrate(searchNotes)),
+    command("dashboard", () => withTitrate(dashboard)),
+    command("setup", () => withTitrate(setup)),
+    command("install", install),
+    command("deleteSession", (line) => remove(line, false)),
+    command("purgeSession", (line) => remove(line, true)),
+    view.onDidChangeVisibility(refreshIfDue),
+    vscode.window.onDidChangeWindowState(refreshIfDue),
+    vscode.workspace.onDidChangeWorkspaceFolders(refreshAgain),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration("titrate.path")) void refreshAgain();
+    }),
+    vscode.workspace.registerTextDocumentContentProvider(NOTE_SCHEME, {
+      provideTextDocumentContent: async (uri) => {
+        const state = await find();
+        if (state.kind !== "ready") throw new Error("Titrate was not found.");
+        return core.parseNoteText(await core.run(state.command, ["memory", "read", "get", `--id=${uri.query}`], here()));
+      },
+    }),
+  );
+  return context.extensionMode === vscode.ExtensionMode.Test ? { view, bar, lines: () => lines } : undefined;
+}
+
+export function deactivate(): void {
+  core.stopAll();
+}
+
+function build(projects: { folder: string; name: string; status: core.Status }[], waiting: number): Line[] {
+  const lines = projects.flatMap(({ folder, name, status }) => {
+    const root = core.projectRoot(folder);
+    const session = (s: core.Session, live: boolean) => {
+      const line = new Line(s.name, `${status.project}\n${live ? "live" : "out"}\n${s.name}`, live ? "account" : "circle-slash");
+      line.session = { name: s.name, seen: s.seen, live, folder, project: name };
+      line.contextValue = live ? "session" : "deleted";
+      if (live) line.description = `${some(s.claims.length, "file")}, active ${ago(s.seen)}`;
+      line.tooltip = live ? `${s.name}${s.tool ? ` (${s.tool})` : ""}, active ${ago(s.seen)}` : s.name;
+      return line.holds(s.claims.map((c, i) => claim(line, root, c, i)), true);
+    };
+    const out = new Line("Deleted sessions", `${status.project}\nout`).holds(
+      status.stopped.map((s) => session({ name: s, tool: "", seen: 0, claims: [] }, false)), false);
+    out.description = String(status.stopped.length);
+    out.tooltip = "Put out by you. Purge also erases what Titrate kept about them.";
+    const all = [...status.sessions.map((s) => session(s, true)), ...(status.stopped.length ? [out] : [])];
+    if (projects.length === 1) return all;
+    return [new Line(name, status.project, "folder").holds(all, true)].filter(() => all.length);
+  });
+  if (waiting) {
+    const line = new Line(`${some(waiting, "heavy command")} waiting`, "waiting", "clock");
+    line.description = "decide in the dashboard";
+    line.tooltip = "Held back until this computer has room. Applies to every project on this computer.";
+    line.command = { command: "titrate.dashboard", title: "Open dashboard" };
+    lines.unshift(line);
+  }
+  return lines;
+}
+
+function claim(session: Line, root: string, c: core.Session["claims"][number], index: number): Line {
+  const line = new Line(core.plain(c.path), `${session.id}\n${index}`, "file");
+  line.description = c.reason;
+  const found = core.claimed(root, c.path, folders());
+  if (found) {
+    line.resourceUri = vscode.Uri.file(found.path);
+    if (found.isFolder) line.iconPath = vscode.ThemeIcon.Folder;
+    line.command = { command: found.isFolder ? "revealInExplorer" : "vscode.open", title: "Open", arguments: [line.resourceUri] };
+  }
+  line.tooltip = [
+    core.plain(c.path, 500),
+    ...(c.until ? [`claimed until ${clock(c.until)}`] : []),
+    ...(c.reason ? [c.reason] : []),
+    ...(found ? [] : ["not a file in the open folder"]),
+  ].join(", ");
+  return line;
+}
+
+function install(): void {
+  const terminal = vscode.window.createTerminal("Install Titrate");
+  terminal.show();
+  terminal.sendText(INSTALL, false); // typed, not run: the user presses Enter
+}
+
+interface Item extends vscode.QuickPickItem {
+  skill?: core.Skill;
+  note?: core.Note;
+}
+
+function heading(label: string): Item {
+  return { label, kind: vscode.QuickPickItemKind.Separator };
+}
+
+/** A search box that asks again while the user types, one question at a time. */
+function search(title: string, placeholder: string, look: (text: string) => Promise<Item[]>, open: (item: Item) => Promise<void>): void {
+  const pick = vscode.window.createQuickPick<Item>();
+  pick.title = title;
+  pick.placeholder = placeholder;
+  pick.matchOnDetail = true;
+  let closed = false;
+  let asked: string | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  const update = async () => {
+    if (pick.busy) return;
+    pick.busy = true;
+    while (!closed && asked !== pick.value) {
+      asked = pick.value;
+      try {
+        pick.items = await look(asked);
+      } catch (error) {
+        pick.items = [{ label: message(error), alwaysShow: true }];
+      }
+    }
+    pick.busy = false;
+  };
+  pick.onDidChangeValue(() => {
+    clearTimeout(timer);
+    timer = setTimeout(() => void update(), 300);
+  });
+  pick.onDidAccept(() => {
+    const item = pick.selectedItems[0];
+    if (closed || (!item?.skill && !item?.note)) return; // Enter twice, nothing found yet, or a message
+    closed = true;
+    pick.hide();
+    open(item).catch((error: unknown) => vscode.window.showErrorMessage(message(error)));
+  });
+  pick.onDidHide(() => {
+    closed = true;
+    clearTimeout(timer);
+    pick.dispose();
+  });
+  pick.show();
+  void update();
+}
+
+function folders(): string[] {
+  return (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === "file").map((f) => f.uri.fsPath);
+}
+
+function here(): string {
+  return folders()[0] ?? os.homedir();
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? core.plain(error.message, 400) : "Something went wrong.";
+}
+
+function some(count: number, what: string): string {
+  return `${count} ${what}${count === 1 ? "" : "s"}`;
+}
+
+function ago(seen: number): string {
+  const minutes = Math.floor((Date.now() / 1000 - seen) / 60);
+  if (minutes < 1) return "just now";
+  return minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ago`;
+}
+
+function clock(at: number): string {
+  return new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}

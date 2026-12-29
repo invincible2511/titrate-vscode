@@ -1,0 +1,243 @@
+// Runs inside VS Code, started by vscode.ts.
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as vscode from "vscode";
+import type { Shown } from "../src/extension.ts";
+import { calls, claims, until, writeState } from "./fake.ts";
+
+const box = process.env.TEST_BOX ?? "";
+const real = process.env.TITRATE_REAL ?? "";
+const state = path.join(box, "state");
+const run = (name: string, ...args: unknown[]) => vscode.commands.executeCommand(`titrate.${name}`, ...args);
+const isOurs = (e: vscode.Extension<unknown>) => (e.packageJSON as { name: string }).name === "titrate";
+const asked = (...args: string[]) => calls(state).filter((c) => args.every((a, i) => c.args[i] === a));
+
+interface Seen { modals: { text: string; detail: string }[]; said: string[]; answer?: string }
+
+/** VS Code cannot show a test what is on the screen, so the calls that put it there are watched. */
+const seen: Seen = { modals: [], said: [] };
+let shown: Shown | undefined;
+let pick: vscode.QuickPick<vscode.QuickPickItem> | undefined;
+
+function watch(): void {
+  const w = vscode.window as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const wrap = (name: string, make: (old: (...args: unknown[]) => unknown) => (...args: unknown[]) => unknown) => {
+    w[name] = make(w[name]?.bind(vscode.window) as (...args: unknown[]) => unknown);
+  };
+  wrap("createQuickPick", (old) => () => {
+    pick = old() as vscode.QuickPick<vscode.QuickPickItem>;
+    pick.ignoreFocusOut = true; // someone may be using the computer meanwhile
+    return pick;
+  });
+  const say = () => (text: unknown, options: unknown) => {
+    const modal = options as vscode.MessageOptions | undefined;
+    if (modal?.modal) seen.modals.push({ text: String(text), detail: modal.detail ?? "" });
+    else seen.said.push(String(text));
+    return Promise.resolve(modal?.modal ? seen.answer : undefined);
+  };
+  for (const name of ["showWarningMessage", "showErrorMessage", "showInformationMessage"]) wrap(name, say);
+}
+
+const lines = () => shown?.lines() ?? [];
+const session = (name: string) => lines().find((l) => l.session?.name === name);
+
+/** Presses Enter until it has worked: the list on the screen is a moment behind the one here. */
+async function choose(index: number, opened: () => boolean): Promise<void> {
+  if (pick) pick.activeItems = [pick.items[index] as vscode.QuickPickItem];
+  await until("the choice is open", async () => {
+    if (!opened()) await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    return opened();
+  });
+}
+
+const tests: [string, () => Promise<void>][] = [
+  ["shows the session and its file once for two folders of one project", async () => {
+    const extension = vscode.extensions.all.find(isOurs);
+    assert.ok(extension);
+    const before = performance.now();
+    shown = (await extension.activate()) as Shown;
+    console.log(`measured: activation ${(performance.now() - before).toFixed(1)} ms`);
+    await run("refresh");
+    const all = lines();
+    assert.deepEqual(all.map((l) => l.label), ["api"]);
+    assert.deepEqual(all[0]?.children.map((l) => l.label), ["src/a.txt"]);
+    assert.match(shown.bar.text, /1$/);
+    assert.match(shown.bar.tooltip as string, /1 AI session at work/);
+  }],
+  ["a refresh asks once for each project", async () => {
+    const asks = asked("coord", "status").length;
+    const times: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const before = performance.now();
+      await run("refresh");
+      times.push(performance.now() - before);
+    }
+    console.log(`measured: refresh ${times.map((t) => t.toFixed(0)).join(", ")} ms`);
+    if (!real) assert.ok(asked("coord", "status").length - asks <= 6); // the timer may add one
+  }],
+  ["refreshes never overlap", async () => {
+    if (real) return;
+    const before = asked("coord", "status").length;
+    await Promise.all(Array.from({ length: 10 }, () => run("refresh")));
+    assert.ok(asked("coord", "status").length - before <= 2);
+  }],
+  ["a click opens the claimed file", async () => {
+    const line = session("api")?.children[0];
+    assert.ok(line?.command);
+    await vscode.commands.executeCommand(line.command.command, ...((line.command.arguments ?? []) as unknown[]));
+    await until("the file is open", () => vscode.window.activeTextEditor?.document.uri.fsPath.endsWith("a.txt") === true);
+  }],
+  ["the view opens from the status bar", async () => {
+    await vscode.commands.executeCommand(shown?.bar.command as string);
+    await until("it is visible", () => shown?.view.visible === true);
+  }],
+  ["skill search opens the skill", async () => {
+    await run("searchSkills");
+    await until("the list is there", () => (pick?.items.length ?? 0) > 1);
+    if (pick) pick.value = "--make this SQL query faster";
+    await until("the best are there", () => pick?.items[0]?.label === "Best for this request");
+    if (!real) assert.deepEqual(asked("route").at(-1)?.args, ["route", "--json", "--candidates", "make this SQL query faster"]);
+    await choose(1, () => vscode.window.activeTextEditor?.document.uri.fsPath.endsWith("SKILL.md") === true);
+  }],
+  ["a skill chosen from the list opens too", async () => {
+    await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    await run("searchSkills");
+    await until("the list is there", () => (pick?.items.length ?? 0) > 1);
+    await choose(1, () => vscode.window.activeTextEditor?.document.uri.fsPath.endsWith("SKILL.md") === true);
+  }],
+  ["note search opens a read-only note, or says that memory is off", async () => {
+    await run("searchNotes");
+    if (pick) pick.value = "sql";
+    if (real) return until("it says so", () => /memory is off/.test(pick?.items[0]?.label ?? ""));
+    await until("a note is there", () => pick?.items[0]?.label === "A note");
+    assert.ok(asked("memory", "read", "search")[0]?.args.includes("--ns=here"));
+    await choose(0, () => vscode.window.activeTextEditor?.document.getText() === "the text of a note");
+  }],
+  ["delete asks first, and No changes nothing", async () => {
+    const line = session("api");
+    seen.answer = undefined;
+    await run("deleteSession", line);
+    assert.equal(seen.modals.length, 1);
+    assert.match(seen.modals[0]?.text ?? "", /^Delete session "api" in one\?$/);
+    assert.match(seen.modals[0]?.detail ?? "", /close it in its own window first/);
+    assert.ok(session("api"));
+  }],
+  ["delete, then purge", async () => {
+    seen.answer = "Delete session";
+    await run("deleteSession", session("api"));
+    assert.equal(session("api"), undefined);
+    const out = lines()[0]?.children[0];
+    assert.equal(out?.contextValue, "deleted");
+    seen.answer = "Purge session";
+    await run("purgeSession", out);
+    assert.match(seen.modals.at(-1)?.detail ?? "", /cannot be undone[^]*saved notes and the AI tool's own chat history are not touched/);
+    assert.deepEqual(lines(), []);
+    if (real) return;
+    assert.deepEqual(asked("coord", "stop").map((c) => c.args), [["coord", "stop", "api"]]);
+    assert.deepEqual(asked("coord", "purge").map((c) => c.args), [["coord", "purge", "api", "--yes"]]);
+  }],
+  ["the buttons take nothing but a line of the panel", async () => {
+    const before = [seen.modals.length, calls(state).length];
+    for (const wrong of [undefined, "api", { session: { name: "--all", folder: box } }]) await run("purgeSession", wrong);
+    assert.deepEqual([seen.modals.length, calls(state).length], before);
+  }],
+  ["a session that is gone already", async () => {
+    if (real) return;
+    writeState(state);
+    await run("refresh");
+    const line = session("api");
+    writeState(state, { status: { sessions: [], stopped: [], held: [] } });
+    seen.answer = "Delete session";
+    await run("deleteSession", line);
+    assert.match(seen.said.at(-1) ?? "", /no session named/);
+  }],
+  ["waiting commands, a pause, and claims outside the folder", async () => {
+    if (real) return;
+    writeState(state, { status: {
+      sessions: [{ name: "web", tool: "x", seen: 1, claims: claims("../two/x.ts", "[a](command:b)", "src") }, { name: "--evil", claims: [] }],
+      stopped: [], paused: true, held: [{ id: "1" }, { id: "2" }],
+    } });
+    await run("refresh");
+    const all = lines();
+    assert.deepEqual(all.map((l) => l.label), ["2 heavy commands waiting", "web"]);
+    assert.deepEqual(all[1]?.children.map((l) => l.command?.command), [undefined, undefined, "revealInExplorer"]);
+    assert.match(shown?.bar.text ?? "", /\$\(clock\) 2$/);
+    assert.match(String(shown?.view.message), /paused/);
+  }],
+  ["two projects are kept apart", async () => {
+    if (real) return;
+    const two = vscode.Uri.file(path.join(box, "two"));
+    vscode.workspace.updateWorkspaceFolders(2, 0, { uri: two });
+    await until("both are there", () => lines().filter((l) => l.children[0]?.session).length === 2);
+    vscode.workspace.updateWorkspaceFolders(2, 1);
+    await until("one is left", () => lines().some((l) => l.session?.name === "web"));
+  }],
+  ["answers that cannot be read, and an old version", async () => {
+    if (real) return;
+    writeState(state, { raw: "No sessions have joined" });
+    await run("refresh");
+    assert.match(String(shown?.view.message), /could not be read/);
+    assert.match(shown?.bar.text ?? "", /warning/);
+    writeState(state, { version: "titrate 0.9.0" });
+    await run("refresh");
+    assert.match(String(shown?.view.message), /0\.9\.0 is installed.*0\.10\.0 or newer.*uv tool upgrade/);
+    await run("dashboard");
+    assert.match(seen.said.at(-1) ?? "", /0\.9\.0 is installed/);
+    assert.equal(asked("ui").length, 0);
+    writeState(state);
+    await run("refresh");
+    assert.equal(shown?.view.message, "");
+  }],
+  ["install is typed into a terminal and not run", async () => {
+    await run("install");
+    const typed = () => (fs.existsSync(path.join(box, "typed.txt")) ? fs.readFileSync(path.join(box, "typed.txt"), "utf8") : "");
+    await until("it is typed", () => /install\.(ps1 \| iex"|sh \| sh)/.test(typed()), 60);
+    await new Promise((r) => setTimeout(r, 1000));
+    assert.doesNotMatch(typed(), /[\r\n]/);
+  }],
+  ["set up runs titrate install in a terminal", async () => {
+    if (real) return;
+    let code: number | undefined;
+    vscode.tasks.onDidEndTaskProcess((e) => (code = e.exitCode));
+    await run("setup");
+    await until("it has ended", () => code === 0, 60);
+    assert.deepEqual(asked("install").map((c) => c.args), [process.platform === "win32" ? ["install"] : ["install", "--exe", path.join(box, "bin", "titrate")]]);
+    assert.ok(vscode.window.terminals.some((t) => t.name.includes("Set up Titrate")));
+  }],
+  ["the dashboard runs until VS Code closes", async () => {
+    if (real) return;
+    await run("dashboard");
+    await until("it runs", () => fs.existsSync(path.join(state, "ui.pid")));
+  }],
+];
+
+const untrusted: typeof tests = [
+  ["does nothing until the folder is trusted", async () => {
+    assert.equal(vscode.workspace.isTrusted, false);
+    // VS Code starts an extension under development even here, so this tests the extension's own check.
+    await until("it is started", () => vscode.extensions.all.some((e) => isOurs(e) && e.isActive));
+    await new Promise((r) => setTimeout(r, 3000));
+    await assert.rejects(Promise.resolve(run("refresh")));
+    assert.deepEqual(calls(state), []);
+  }],
+];
+
+export async function run_(): Promise<void> {
+  watch();
+  let failed = 0;
+  const chosen = process.env.TEST_UNTRUSTED ? untrusted : tests;
+  for (const [name, test] of chosen) {
+    try {
+      await test();
+      console.log(`ok: ${name}`);
+    } catch (error) {
+      failed++;
+      console.error(`said: ${JSON.stringify(seen.said)}, panel: ${String(shown?.view.message)}, list: ${String(pick?.items[0]?.label)}`);
+      console.error(`FAILED: ${name}\n${error instanceof Error ? error.stack ?? "" : String(error)}`);
+    }
+  }
+  console.log(`${String(chosen.length - failed)} of ${String(chosen.length)} passed`);
+  if (failed) throw new Error(`${String(failed)} failed`);
+}
+export { run_ as run };
