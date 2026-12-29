@@ -20,5 +20,11 @@ updates:
     ignore:
       # The types must match the oldest VS Code in package.json, so they move by hand.
       - dependency-name: "@types/vscode"
+      # The same goes for the Node.js that VS Code brings along.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # typescript-eslint has to support a new major version first.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: build

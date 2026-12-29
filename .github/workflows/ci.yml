@@ -5,6 +5,7 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  workflow_dispatch: # by hand, the search for secrets covers the whole history
 
 permissions:
   contents: read
