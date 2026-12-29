@@ -194,6 +194,29 @@ const tests: [string, () => Promise<void>][] = [
     await run("refresh");
     assert.equal(shown?.view.message, "");
   }],
+  ["an older Titrate gets a line that says how to update it", async () => {
+    if (real) return;
+    writeState(state, { raw: "nothing" }); // an answer that cannot be read makes it ask for the version again
+    await run("refresh");
+    writeState(state, { version: "titrate 0.10.0" });
+    await run("refresh");
+    assert.deepEqual(lines().map((l) => l.label), ["Update Titrate to see session titles", "api"]);
+    assert.equal(lines()[0]?.description, "0.10.0 is installed");
+    seen.answer = "Copy command";
+    await run("update");
+    assert.match(seen.modals.at(-1)?.detail ?? "", /Close your AI tools and VS Code/);
+    assert.equal(await vscode.env.clipboard.readText(), "uv tool upgrade titrate-ai");
+    assert.equal(asked("update").length, 0);
+  }],
+  ["a newer Titrate updates itself, and has no such line", async () => {
+    if (real) return;
+    writeState(state, { version: "titrate 0.11.0", update: "Titrate is updated to 0.12.0. Restart your AI tools to use it." });
+    await run("refresh");
+    assert.deepEqual(lines().map((l) => l.label), ["api"]);
+    await run("update");
+    assert.deepEqual(asked("update").map((c) => c.args), [["update", "--yes"]]);
+    assert.equal(seen.said.at(-1), "Titrate is updated to 0.12.0. Restart your AI tools to use it.");
+  }],
   ["install says what it does, and does nothing without a yes", async () => {
     if (real) return;
     const settings = vscode.workspace.getConfiguration("titrate");

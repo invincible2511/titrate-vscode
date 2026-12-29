@@ -113,6 +113,7 @@
       { "command": "titrate.dashboard", "category": "Titrate", "title": "Open dashboard", "icon": "$(dashboard)" },
       { "command": "titrate.setup", "category": "Titrate", "title": "Set up Titrate" },
       { "command": "titrate.install", "category": "Titrate", "title": "Install Titrate" },
+      { "command": "titrate.update", "category": "Titrate", "title": "Update Titrate" },
       { "command": "titrate.remove", "category": "Titrate", "title": "Remove Titrate from this computer" },
       { "command": "titrate.deleteSession", "category": "Titrate", "title": "Delete session", "icon": "$(trash)" },
       { "command": "titrate.purgeSession", "category": "Titrate", "title": "Purge session", "icon": "$(flame)" }
@@ -128,6 +129,7 @@
         { "command": "titrate.refresh", "when": "view == titrate.sessions", "group": "navigation@3" },
         { "command": "titrate.searchNotes", "when": "view == titrate.sessions", "group": "1_more@1" },
         { "command": "titrate.setup", "when": "view == titrate.sessions", "group": "1_more@2" },
+        { "command": "titrate.update", "when": "view == titrate.sessions && titrate.state == ready", "group": "1_more@3" },
         { "command": "titrate.remove", "when": "view == titrate.sessions && titrate.state == ready", "group": "2_remove@1" }
       ],
       "view/item/context": [

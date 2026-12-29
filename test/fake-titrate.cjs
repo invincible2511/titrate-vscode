@@ -46,4 +46,12 @@ else if (what === "memory read") {
   fs.writeFileSync(path.join(folder, "ui.pid"), String(process.pid));
   setInterval(() => {}, 1000);
 } else if (args[0] === "install") print("fake install ran");
+else if (args[0] === "update") {
+  console.error("Resolved 12 packages\nerror: something went wrong");
+  if (state.update) print(`Titrate, installed with uv.\n\u2713 ${state.update}`);
+  else {
+    fail("uv was not found; run this yourself: uv tool upgrade titrate-ai");
+    fail("the update did not finish.");
+  }
+}
 else fail(`unknown: ${args.join(" ")}`);

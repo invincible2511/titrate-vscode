@@ -6,6 +6,7 @@ import * as path from "node:path";
 
 const WINDOWS = process.platform === "win32";
 const MINIMUM = [0, 10, 0];
+const UPDATES = [0, 11, 0]; // the first that sends session titles and can update itself
 export const MINIMUM_TEXT = MINIMUM.join(".");
 
 /** A program and the arguments that always come first, which are there only when node has to run a script. */
@@ -217,7 +218,9 @@ export function run(command: Command, args: string[], cwd: string, timeout = TIM
         end();
         return;
       }
-      const said = plain(Buffer.concat(err).toString("utf8")).replace(/^titrate: /, "");
+      const errors = Buffer.concat(err).toString("utf8");
+      // what uv or npm printed on the way comes before Titrate's own words
+      const said = plain(errors.split("\n").find((l) => l.startsWith("titrate: "))?.slice(9) ?? errors);
       // `titrate memory read` explains itself in its JSON
       end(said || jsonError(Buffer.concat(out).toString("utf8")) || `${name} stopped with code ${String(code)}.`);
     });
@@ -237,7 +240,7 @@ function jsonError(text: string): string {
 
 export interface Session {
   name: string;
-  /** What to show a person: its title, or its tool and start time. Titrate before 0.11.0 has only the name. */
+  /** What to show a person: its title, or its tool and start time. */
   label: string;
   tool: string;
   seen: number;
@@ -268,13 +271,17 @@ export interface Note {
 
 const UNREADABLE = "Titrate's answer could not be read.";
 
-/** The version, and whether it is new enough. A development version counts as the release it leads to. */
-export function parseVersion(text: string): { text: string; ok: boolean } | undefined {
+/** The version, whether it is new enough, and whether it has titles and can update itself. A development version counts as the
+ *  release it leads to. */
+export function parseVersion(text: string): { text: string; ok: boolean; updates: boolean } | undefined {
   const match = /^titrate ((\d{1,6})\.(\d{1,6})\.(\d{1,6})[\w.+-]{0,30})\s*$/.exec(text);
   if (!match?.[1]) return undefined;
   const numbers = match.slice(2, 5).map(Number);
-  const differs = numbers.findIndex((n, i) => n !== MINIMUM[i]);
-  return { text: match[1], ok: differs < 0 || (numbers[differs] ?? 0) > (MINIMUM[differs] ?? 0) };
+  const isFrom = (least: number[]) => {
+    const differs = numbers.findIndex((n, i) => n !== least[i]);
+    return differs < 0 || (numbers[differs] ?? 0) > (least[differs] ?? 0);
+  };
+  return { text: match[1], ok: isFrom(MINIMUM), updates: isFrom(UPDATES) };
 }
 
 /** Titrate's own rule for session names. None can be mistaken for an option. */
@@ -282,8 +289,22 @@ export function isSessionName(name: unknown): name is string {
   return typeof name === "string" && name.length <= 32 && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name);
 }
 
-function label(labels: unknown, name: string): string {
-  return (isRecord(labels) && Object.hasOwn(labels, name) && plain(labels[name], 120)) || name;
+function label(labels: unknown, name: string, otherwise = name): string {
+  return (isRecord(labels) && Object.hasOwn(labels, name) && plain(labels[name], 120)) || otherwise;
+}
+
+/** For Titrate before 0.11.0, which has no labels: "Claude Code, started 12:12". */
+function toolAndStart(tool: string, started: number, name: string): string {
+  if (!started) return name;
+  const words = tool.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+  const at = new Date(started * 1000);
+  const day: Intl.DateTimeFormatOptions = at.toDateString() === new Date().toDateString() ? {} : { day: "numeric", month: "short" };
+  return `${words || "AI session"}, started ${at.toLocaleString([], { ...day, hour: "2-digit", minute: "2-digit" })}`;
+}
+
+/** The short name goes with a label that two sessions share. */
+function distinct(sessions: Session[]): Session[] {
+  return sessions.map((s) => (sessions.some((o) => o !== s && o.label === s.label) ? { ...s, label: `${s.label} (${s.name})` } : s));
 }
 
 export function parseStatus(text: string): Status {
@@ -291,17 +312,17 @@ export function parseStatus(text: string): Status {
   if (!isRecord(data) || typeof data.project !== "string" || !Array.isArray(data.sessions)) throw new Error(UNREADABLE);
   return {
     project: data.project,
-    sessions: records(data.sessions).flatMap((s) =>
+    sessions: distinct(records(data.sessions).flatMap((s) =>
       isSessionName(s.name)
         ? [{
             name: s.name,
-            label: label(data.labels, s.name),
+            label: label(data.labels, s.name, toolAndStart(plain(s.tool, 40), time(s.started), s.name)),
             tool: plain(s.tool, 40),
             seen: time(s.seen),
             claims: records(s.claims).flatMap((c) =>
               typeof c.path === "string" && c.path ? [{ path: c.path, until: time(c.until), reason: plain(c.reason) }] : []),
           }]
-        : []),
+        : [])),
     stopped: Array.isArray(data.stopped) ? data.stopped.filter(isSessionName).map((name) => ({ name, label: label(data.labels, name) })) : [],
     paused: data.paused === true,
     waiting: Array.isArray(data.held) ? data.held.length : 0,

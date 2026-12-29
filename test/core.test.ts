@@ -96,6 +96,11 @@ describe("version", () => {
     for (const good of ["0.10.0", "0.10.0.dev0", "0.10.1", "0.11.0rc1", "1.0.0", "10.0.0"]) assert.equal(ok(`titrate ${good}\r\n`), true, good);
     for (const old of ["0.9.0", "0.9.99", "0.1.10", "0.0.0"]) assert.equal(ok(`titrate ${old}\n`), false, old);
   });
+  test("titles and updates come with 0.11.0", () => {
+    for (const [text, updates] of [["0.10.0", false], ["0.10.9", false], ["0.11.0", true], ["0.11.0.dev0", true], ["1.0.0", true]] as const) {
+      assert.equal(core.parseVersion(`titrate ${text}`)?.updates, updates, text);
+    }
+  });
   test("anything else is not a version", () => {
     for (const bad of ["", "0.10.0", "titrate", "titrate 1", "titrate 1.2", "Python 3.12.1", "titrate 0.10.0 [x](command:y)", "x\ntitrate 0.10.0"]) {
       assert.equal(core.parseVersion(bad), undefined, bad);
@@ -119,6 +124,16 @@ describe("reading answers", () => {
       { name: "--help", claims: [] }, null, "text", { name: 5 }, { name: "bare" },
     ],
   };
+  test("without titles, a session is called by its tool and start", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const started = [["claude-aaaa", "claude-code", now], ["claude-bbbb", "claude-code", now], ["cli-1", "", now], ["old", "codex", 86_400 * 40]] as const;
+    const sessions = started.map(([name, tool, at]) => ({ name, tool, started: at, claims: [] }));
+    const labels = core.parseStatus(JSON.stringify({ project: "p", sessions })).sessions.map((s) => s.label);
+    assert.match(labels[0] ?? "", /^Claude Code, started \d{1,2}\D\d\d.* \(claude-aaaa\)$/);
+    assert.match(labels[1] ?? "", /\(claude-bbbb\)$/);
+    assert.match(labels[2] ?? "", /^AI session, started \d{1,2}\D\d\d[^(]*$/);
+    assert.match(labels[3] ?? "", /^Codex, started .*(9|10|11)/); // the day too
+  });
   test("status, leaving out what is damaged", () => {
     assert.deepEqual(core.parseStatus(JSON.stringify(good)), {
       project: "c:/work/app", paused: false, waiting: 1, stopped: [{ name: "old", label: "old" }],
@@ -219,6 +234,10 @@ describe("running", () => {
   });
   test("a failure says what Titrate said", async () => {
     await assert.rejects(core.run(command, ["coord", "stop", "nobody"], box, PATIENT), { message: "no session named 'nobody' in this project" });
+  });
+  test("a failed update shows Titrate's words, not the uv output before them", async () => {
+    writeState(state, { update: "" });
+    await assert.rejects(core.run(command, ["update", "--yes"], box, PATIENT), { message: "uv was not found; run this yourself: uv tool upgrade titrate-ai" });
   });
   test("a program that is gone", async () => {
     await assert.rejects(core.run({ file: path.join(box, "gone"), first: [] }, [], box), /could not be started/);

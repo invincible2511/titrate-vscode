@@ -49,7 +49,13 @@ When you remove the extension, the Titrate it installed goes too, the next time 
 
 Titrate also stays while another editor on this computer, such as Cursor, still has the extension, and when an AI tool could not be disconnected from it. On Windows a program that is running cannot be deleted. If an AI tool keeps Titrate running for more than ten minutes, only the connections are removed. You can then delete the program with `uv tool uninstall titrate-ai`.
 
-You need VS Code 1.100 and Titrate 0.10.0, or newer. If your Titrate is older, update it the way you installed it: `uv tool upgrade titrate-ai`, `pipx upgrade titrate-ai`, `pip install --upgrade titrate-ai`, `npm install -g titrate-ai@latest`, `brew upgrade titrate` or `scoop update titrate`.
+### Update Titrate
+
+VS Code updates this extension, and Titrate has its own updates. **Update Titrate** in the panel's menu gets the newest one while your AI tools stay open.
+
+Titrate 0.10.0 cannot update itself yet, so its sessions show by tool and start time instead of by title, and the panel tells you so. Close your AI tools and VS Code once, then update it in a terminal the way you installed it: `uv tool upgrade titrate-ai`, `pipx upgrade titrate-ai`, `pip install --upgrade titrate-ai`, `npm install -g titrate-ai@latest`, `brew upgrade titrate` or `scoop update titrate`.
+
+You need VS Code 1.100 and Titrate 0.10.0, or newer.
 
 ## Delete or purge a session
 

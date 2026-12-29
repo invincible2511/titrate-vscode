@@ -2,6 +2,17 @@
 
 Notable changes to Titrate for VS Code. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Update Titrate, in the panel's menu, gets the newest Titrate while your AI tools stay open. With Titrate 0.10.0, which cannot do that yet, the panel says so and shows the steps.
+
+### Fixed
+
+- With Titrate 0.10.0, sessions show as "Claude Code, started 12:12" instead of a name such as claude-8fdf.
+- When an update of Titrate fails, the message says why, instead of the first lines another program printed.
+
 ## [0.2.0] - 2026-12-29
 
 ### Added

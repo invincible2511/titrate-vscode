@@ -8,6 +8,7 @@ import { forgetGone, install, placesIn, readOwn, remove as removeTitrate, writeO
 const VISIBLE_EVERY = 15_000;
 const HIDDEN_EVERY = 60_000;
 const NOTE_SCHEME = "titrate-note";
+const UPDATE = "https://github.com/invincible2511/titrate-vscode#update-titrate";
 const PRIVACY = "https://github.com/invincible2511/titrate-vscode/blob/main/PRIVACY.md";
 
 type State =
@@ -49,6 +50,7 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
     return undefined;
   }
   let checked = ""; // the command whose version is known to be new enough
+  let old = ""; // its version, when it has no session titles yet and cannot update itself
   let lines: Line[] = [];
   let refreshing: Promise<void> | undefined;
   let last = 0;
@@ -76,7 +78,7 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
     if (!("command" in found)) return found.problem ? { kind: "problem", text: found.problem } : { kind: "missing" };
     const { command } = found;
     const which = [command.file, ...command.first].join("\n");
-    if (which === checked) return { kind: "ready", command };
+    if (which === checked && !old) return { kind: "ready", command };
     let version;
     try {
       version = core.parseVersion(await core.run(command, ["--version"], os.homedir()));
@@ -92,6 +94,7 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
       };
     }
     checked = which;
+    old = version.updates ? "" : version.text;
     return { kind: "ready", command };
   }
 
@@ -205,6 +208,37 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
     })) void vscode.window.showInformationMessage("Titrate was removed. Your notes were kept.");
   }
 
+  async function update(): Promise<void> {
+    await withTitrate(async (command) => {
+      if (old) {
+        const [copy, others] = ["Copy command", "Installed another way?"];
+        const answer = await vscode.window.showInformationMessage(`Update Titrate ${old} in a terminal, this one time`, {
+          modal: true,
+          detail: [
+            "1. Copy the command: uv tool upgrade titrate-ai",
+            "2. Close your AI tools and VS Code, because a program in use may not be replaced.",
+            "3. Run the command in a terminal outside VS Code, then open your tools again.",
+            "After that, this button updates Titrate for you.",
+          ].join("\n"),
+        }, copy, others);
+        if (answer === copy) await vscode.env.clipboard.writeText("uv tool upgrade titrate-ai");
+        else if (answer === others) void vscode.env.openExternal(vscode.Uri.parse(UPDATE));
+        return;
+      }
+      let said = "";
+      // A window that was open when uv was installed does not have it on PATH yet; it is where Titrate is.
+      const near = [command.file, own()?.uv].filter((f) => f !== undefined).map((f) => path.dirname(f));
+      const env = { PATH: [core.safePath(folders(), process.env), ...near].join(path.delimiter) };
+      if (await job(update, async (tell, log) => {
+        tell("Updating...");
+        said = await core.run(command, ["update", "--yes"], os.homedir(), 10 * 60_000, { log, env });
+      })) {
+        const result = core.plain(said.trim().split("\n").at(-1)).replace(/^\W+/, "");
+        void vscode.window.showInformationMessage(result || "Titrate is updated. Restart your AI tools to use it.");
+      }
+    });
+  }
+
   /** Keeps up to date what the script needs that runs when the extension is gone. */
   function remember(change: Partial<Own> = {}): void {
     const installed = own();
@@ -252,7 +286,7 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
     const count = projects.reduce((sum, p) => sum + p.status.sessions.length, 0);
     const failed = note !== "" && !projects.length;
     // When Titrate is there and only fails to answer, the last answer stays, with the reason above it.
-    if (!failed || state.kind !== "ready") lines = build(projects, waiting);
+    if (!failed || state.kind !== "ready") lines = build(projects, waiting, old);
     view.message = note;
     changed.fire();
     void vscode.commands.executeCommand("setContext", "titrate.state", state.kind);
@@ -437,6 +471,7 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
     command("dashboard", openDashboard),
     command("setup", () => withTitrate(setup)),
     command("install", agreeAndInstall),
+    command("update", update),
     command("remove", removeAll),
     { dispose: () => output?.dispose() },
     command("deleteSession", (line) => remove(line, false)),
@@ -463,7 +498,7 @@ export function deactivate(): void {
   core.stopAll();
 }
 
-function build(projects: { folder: string; name: string; status: core.Status }[], waiting: number): Line[] {
+function build(projects: { folder: string; name: string; status: core.Status }[], waiting: number, old: string): Line[] {
   const lines = projects.flatMap(({ folder, name, status }) => {
     const root = core.projectRoot(folder);
     const session = (s: core.Session, live: boolean) => {
@@ -487,6 +522,12 @@ function build(projects: { folder: string; name: string; status: core.Status }[]
     line.description = "decide in the dashboard";
     line.tooltip = "Held back until this computer has room. Applies to every project on this computer.";
     line.command = { command: "titrate.dashboard", title: "Open dashboard" };
+    lines.unshift(line);
+  }
+  if (old && lines.length) {
+    const line = new Line("Update Titrate to see session titles", "update", "cloud-download");
+    line.description = `${old} is installed`;
+    line.command = { command: "titrate.update", title: "Update Titrate" };
     lines.unshift(line);
   }
   return lines;

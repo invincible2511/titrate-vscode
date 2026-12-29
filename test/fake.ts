@@ -24,7 +24,7 @@ export function writeState(folder: string, change: object = {}): void {
   fs.mkdirSync(folder, { recursive: true });
   const seen = Date.now() / 1000;
   const state = {
-    version: "titrate 0.10.0.dev0",
+    version: "titrate 0.11.0",
     status: { sessions: [{ name: "api", tool: "claude-code", seen, claims: claims("src/a.txt") }], stopped: [], paused: false, held: [] },
     skills: [{ name: "sql-pro", summary: "Tunes SQL queries", path: path.join(folder, "SKILL.md") }],
     ...change,

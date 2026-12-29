@@ -10,7 +10,7 @@ It runs the `titrate` command on your computer and shows the answer: the titles 
 
 ## When it uses the internet
 
-Only when you press **Agree and install**. Your computer then downloads:
+Only when you press **Agree and install** or **Update Titrate**. Your computer then downloads:
 
 - [uv](https://docs.astral.sh/uv/) from `astral.sh` and GitHub, if you do not have it
 - [Titrate](https://pypi.org/project/titrate-ai/) and the packages it needs from PyPI, and Python from GitHub if you have no suitable one
