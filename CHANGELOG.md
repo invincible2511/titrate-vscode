@@ -1,0 +1,12 @@
+# Changelog
+
+Notable changes to Titrate for VS Code. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- A panel with the AI sessions at work in your project and the files they have claimed, and a status bar item that counts them and the heavy commands that wait.
+- Delete session and Purge session, which both ask first.
+- Search for skills, and for your notes when memory is on.
+- Buttons to install Titrate, set it up and open its dashboard.
