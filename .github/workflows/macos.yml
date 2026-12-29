@@ -1,11 +1,13 @@
 # The tests on macOS, kept apart from CI because macOS runners can queue for hours.
-# Runs weekly, on release tags and from the Actions tab ("Run workflow").
+# Runs weekly, on release tags, when this file changes and from the Actions tab ("Run workflow").
 name: macOS
 
 on:
   schedule:
     - cron: "17 4 * * 1"
   push:
+    branches: [main]
+    paths: [.github/workflows/macos.yml] # not looked at for tags
     tags: ["v*"]
   workflow_dispatch:
 
