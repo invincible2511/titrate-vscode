@@ -224,6 +224,8 @@ function jsonError(text: string): string {
 
 export interface Session {
   name: string;
+  /** What to show a person: its title, or its tool and start time. Titrate before 0.11.0 has only the name. */
+  label: string;
   tool: string;
   seen: number;
   claims: { path: string; until: number; reason: string }[];
@@ -233,7 +235,7 @@ export interface Status {
   project: string;
   sessions: Session[];
   /** Sessions the user put out. Purge still finds them. */
-  stopped: string[];
+  stopped: { name: string; label: string }[];
   paused: boolean;
   /** Heavy commands held back on this computer, whatever the project. */
   waiting: number;
@@ -267,6 +269,10 @@ export function isSessionName(name: unknown): name is string {
   return typeof name === "string" && name.length <= 32 && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name);
 }
 
+function label(labels: unknown, name: string): string {
+  return (isRecord(labels) && Object.hasOwn(labels, name) && plain(labels[name], 120)) || name;
+}
+
 export function parseStatus(text: string): Status {
   const data = parse(text);
   if (!isRecord(data) || typeof data.project !== "string" || !Array.isArray(data.sessions)) throw new Error(UNREADABLE);
@@ -276,13 +282,14 @@ export function parseStatus(text: string): Status {
       isSessionName(s.name)
         ? [{
             name: s.name,
+            label: label(data.labels, s.name),
             tool: plain(s.tool, 40),
             seen: time(s.seen),
             claims: records(s.claims).flatMap((c) =>
               typeof c.path === "string" && c.path ? [{ path: c.path, until: time(c.until), reason: plain(c.reason) }] : []),
           }]
         : []),
-    stopped: Array.isArray(data.stopped) ? data.stopped.filter(isSessionName) : [],
+    stopped: Array.isArray(data.stopped) ? data.stopped.filter(isSessionName).map((name) => ({ name, label: label(data.labels, name) })) : [],
     paused: data.paused === true,
     waiting: Array.isArray(data.held) ? data.held.length : 0,
   };

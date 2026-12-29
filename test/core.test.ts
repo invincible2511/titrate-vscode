@@ -113,7 +113,7 @@ describe("session names", () => {
 
 describe("reading answers", () => {
   const good = {
-    project: "c:/work/app", paused: false, unread: 0, wants: [], stopped: ["old", "--yes", 3], held: [{ id: "x", count: 3, at: 1 }],
+    project: "c:/work/app", paused: false, unread: 0, wants: [], stopped: ["old", "--yes", 3], labels: { api: "Fix\nthe login", bare: 7 }, held: [{ id: "x", count: 3, at: 1 }],
     sessions: [
       { id: "1", name: "api", tool: "claude-code", started: 1, seen: 2, hooked: true, claims: [{ path: "src/a.ts", until: 5, reason: "x" }, { until: 1 }, 7] },
       { name: "--help", claims: [] }, null, "text", { name: 5 }, { name: "bare" },
@@ -121,10 +121,10 @@ describe("reading answers", () => {
   };
   test("status, leaving out what is damaged", () => {
     assert.deepEqual(core.parseStatus(JSON.stringify(good)), {
-      project: "c:/work/app", paused: false, waiting: 1, stopped: ["old"],
+      project: "c:/work/app", paused: false, waiting: 1, stopped: [{ name: "old", label: "old" }],
       sessions: [
-        { name: "api", tool: "claude-code", seen: 2, claims: [{ path: "src/a.ts", until: 5, reason: "x" }] },
-        { name: "bare", tool: "", seen: 0, claims: [] },
+        { name: "api", label: "Fix the login", tool: "claude-code", seen: 2, claims: [{ path: "src/a.ts", until: 5, reason: "x" }] },
+        { name: "bare", label: "bare", tool: "", seen: 0, claims: [] },
       ],
     });
   });

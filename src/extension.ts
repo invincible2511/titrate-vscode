@@ -18,7 +18,7 @@ type State =
 /** One line in the side panel. Only a session's line has `session`, and only this extension makes these. */
 export class Line extends vscode.TreeItem {
   children: Line[] = [];
-  session?: { name: string; seen: number; live: boolean; folder: string; project: string };
+  session?: { name: string; label: string; seen: number; live: boolean; folder: string; project: string };
 
   constructor(label: string, id: string, icon?: string) {
     super(label);
@@ -177,7 +177,7 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
 
   async function remove(line: unknown, purge: boolean): Promise<void> {
     if (!(line instanceof Line) || !line.session) return;
-    const { name, seen, live, folder, project } = line.session;
+    const { name, label, seen, live, folder, project } = line.session;
     const button = purge ? "Purge session" : "Delete session";
     const detail = [
       live
@@ -189,19 +189,34 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
         : "Titrate puts the session out and frees its files. What it did stays in the log.",
       "Your files, your saved notes and the AI tool's own chat history are not touched.",
     ].join("\n\n");
-    const answer = await vscode.window.showWarningMessage(`${button} "${name}" in ${project}?`, { modal: true, detail }, button);
+    const answer = await vscode.window.showWarningMessage(`${button} "${label}" in ${project}?`, { modal: true, detail }, button);
     if (answer !== button) return;
     await withTitrate(async (command) => {
       try {
         await core.run(command, purge ? ["coord", "purge", name, "--yes"] : ["coord", "stop", name], folder, 60_000);
-        void vscode.window.showInformationMessage(`Session "${name}" was ${purge ? "purged" : "deleted"}.`);
+        void vscode.window.showInformationMessage(`Session "${label}" was ${purge ? "purged" : "deleted"}.`);
       } finally {
         await refreshAgain();
       }
     });
   }
 
-  function dashboard(command: core.Command): void {
+  /** Shows at once that the click arrived: Titrate and the browser can take a few seconds to start. */
+  async function openDashboard(): Promise<void> {
+    let opened = (): void => undefined;
+    const done = new Promise<void>((resolve) => (opened = resolve));
+    setTimeout(opened, 30_000);
+    void vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: "Opening the Titrate dashboard..." }, () => done);
+    const seen = { started: false };
+    await withTitrate((command) => {
+      seen.started = true;
+      dashboard(command, opened);
+    });
+    if (!seen.started) opened();
+  }
+
+  function dashboard(command: core.Command, opened: () => void): void {
     const child = core.start(command, ["ui"], here());
     let said = "";
     let address: string | undefined;
@@ -209,12 +224,16 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
       if (address || said.length > 10_000) return;
       said += data.toString("utf8");
       address = core.dashboardAddress(said);
-      if (address) void vscode.env.openExternal(vscode.Uri.parse(address, true));
+      if (address) void vscode.env.openExternal(vscode.Uri.parse(address, true)).then(() => setTimeout(opened, 2000), opened);
     });
     let problem = "";
     child.stderr?.on("data", (data: Buffer) => (problem = (problem + data.toString("utf8")).slice(-2000)));
-    child.once("error", (error) => void vscode.window.showErrorMessage(`The dashboard did not start: ${core.plain(error.message)}`));
+    child.once("error", (error) => {
+      opened();
+      void vscode.window.showErrorMessage(`The dashboard did not start: ${core.plain(error.message)}`);
+    });
     child.once("close", (code) => {
+      opened();
       if (code) void vscode.window.showErrorMessage(`The dashboard stopped: ${core.plain(problem) || `code ${code}`}`);
     });
   }
@@ -297,7 +316,7 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
     command("refresh", refreshAgain),
     command("searchSkills", () => withTitrate(searchSkills)),
     command("searchNotes", () => withTitrate(searchNotes)),
-    command("dashboard", () => withTitrate(dashboard)),
+    command("dashboard", openDashboard),
     command("setup", () => withTitrate(setup)),
     command("install", install),
     command("deleteSession", (line) => remove(line, false)),
@@ -327,15 +346,15 @@ function build(projects: { folder: string; name: string; status: core.Status }[]
   const lines = projects.flatMap(({ folder, name, status }) => {
     const root = core.projectRoot(folder);
     const session = (s: core.Session, live: boolean) => {
-      const line = new Line(s.name, `${status.project}\n${live ? "live" : "out"}\n${s.name}`, live ? "account" : "circle-slash");
-      line.session = { name: s.name, seen: s.seen, live, folder, project: name };
+      const line = new Line(s.label, `${status.project}\n${live ? "live" : "out"}\n${s.name}`, live ? "account" : "circle-slash");
+      line.session = { name: s.name, label: s.label, seen: s.seen, live, folder, project: name };
       line.contextValue = live ? "session" : "deleted";
       if (live) line.description = `${some(s.claims.length, "file")}, active ${ago(s.seen)}`;
-      line.tooltip = live ? `${s.name}${s.tool ? ` (${s.tool})` : ""}, active ${ago(s.seen)}` : s.name;
+      line.tooltip = [s.label, ...(live ? [`active ${ago(s.seen)}`] : []), ...(s.label === s.name ? [] : [`short name ${s.name}`])].join(", ");
       return line.holds(s.claims.map((c, i) => claim(line, root, c, i)), true);
     };
     const out = new Line("Deleted sessions", `${status.project}\nout`).holds(
-      status.stopped.map((s) => session({ name: s, tool: "", seen: 0, claims: [] }, false)), false);
+      status.stopped.map((s) => session({ ...s, tool: "", seen: 0, claims: [] }, false)), false);
     out.description = String(status.stopped.length);
     out.tooltip = "Put out by you. Purge also erases what Titrate kept about them.";
     const all = [...status.sessions.map((s) => session(s, true)), ...(status.stopped.length ? [out] : [])];
