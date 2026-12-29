@@ -220,6 +220,16 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
   }
 
   async function setup(command: core.Command): Promise<void> {
+    const extras = await vscode.window.showQuickPick([{
+      label: "Share work between AI sessions",
+      detail: "Sessions in one project see each other and the files they work on, and show up in the panel. If this is on already, it stays on.",
+    }], {
+      title: "Set up Titrate",
+      placeHolder: "Tick what you want to add, then press OK. Titrate shows every change and asks before it makes any.",
+      canPickMany: true,
+      ignoreFocusOut: true,
+    });
+    if (!extras) return;
     // A task shows a terminal, runs the program without a shell and keeps the result on the screen.
     const task = new vscode.Task(
       { type: "process" },
@@ -227,8 +237,9 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
       "Set up Titrate",
       "Titrate",
       // Titrate looks for its command on PATH only, so it is told where this one is; npm's launcher has no lasting one.
-      new vscode.ProcessExecution(command.file, command.first.length ? [...command.first, "install"] : ["install", "--exe", command.file],
-        { cwd: here() }),
+      new vscode.ProcessExecution(command.file, [
+        ...command.first, "install", ...(command.first.length ? [] : ["--exe", command.file]), ...(extras.length ? ["--coord"] : []),
+      ], { cwd: here() }),
     );
     task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, focus: true, panel: vscode.TaskPanelKind.Dedicated };
     await vscode.tasks.executeTask(task);

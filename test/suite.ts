@@ -13,7 +13,7 @@ const run = (name: string, ...args: unknown[]) => vscode.commands.executeCommand
 const isOurs = (e: vscode.Extension<unknown>) => (e.packageJSON as { name: string }).name === "titrate";
 const asked = (...args: string[]) => calls(state).filter((c) => args.every((a, i) => c.args[i] === a));
 
-interface Seen { modals: { text: string; detail: string }[]; said: string[]; answer?: string }
+interface Seen { modals: { text: string; detail: string }[]; said: string[]; answer?: string; ticks?: number }
 
 /** VS Code cannot show a test what is on the screen, so the calls that put it there are watched. */
 const seen: Seen = { modals: [], said: [] };
@@ -30,6 +30,9 @@ function watch(): void {
     pick.ignoreFocusOut = true; // someone may be using the computer meanwhile
     return pick;
   });
+  // Answers the list with that many of its lines ticked, or closes it when `ticks` is not set.
+  wrap("showQuickPick", () => (items) =>
+    Promise.resolve(seen.ticks === undefined ? undefined : (items as vscode.QuickPickItem[]).slice(0, seen.ticks)));
   const say = () => (text: unknown, options: unknown) => {
     const modal = options as vscode.MessageOptions | undefined;
     if (modal?.modal) seen.modals.push({ text: String(text), detail: modal.detail ?? "" });
@@ -196,13 +199,18 @@ const tests: [string, () => Promise<void>][] = [
     await new Promise((r) => setTimeout(r, 1000));
     assert.doesNotMatch(typed(), /[\r\n]/);
   }],
-  ["set up runs titrate install in a terminal", async () => {
+  ["set up runs titrate install in a terminal, and shares sessions only when that is ticked", async () => {
     if (real) return;
-    let code: number | undefined;
-    vscode.tasks.onDidEndTaskProcess((e) => (code = e.exitCode));
-    await run("setup");
-    await until("it has ended", () => code === 0, 60);
-    assert.deepEqual(asked("install").map((c) => c.args), [process.platform === "win32" ? ["install"] : ["install", "--exe", path.join(box, "bin", "titrate")]]);
+    const codes: (number | undefined)[] = [];
+    vscode.tasks.onDidEndTaskProcess((e) => codes.push(e.exitCode));
+    for (const ticks of [undefined, 0, 1]) {
+      seen.ticks = ticks;
+      await run("setup");
+      await until("it has ended", () => codes.length === (ticks ?? -1) + 1, 60);
+    }
+    assert.deepEqual(codes, [0, 0]);
+    const plain = process.platform === "win32" ? ["install"] : ["install", "--exe", path.join(box, "bin", "titrate")];
+    assert.deepEqual(asked("install").map((c) => c.args), [plain, [...plain, "--coord"]]);
     assert.ok(vscode.window.terminals.some((t) => t.name.includes("Set up Titrate")));
   }],
   ["the dashboard runs until VS Code closes", async () => {

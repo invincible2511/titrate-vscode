@@ -11,15 +11,15 @@ The extension has no logic of its own: it runs the `titrate` command on your com
 - **Search skills**: describe your task or type a name, and open the skill that fits.
 - **Search notes**: when Titrate's memory is on, find and read your notes for this project.
 - **Open dashboard**: starts `titrate ui`, which opens in a window of its own or in your browser. It stops when you close VS Code; close its window yourself.
-- **Set up Titrate**: runs `titrate install` in a terminal. Titrate shows what it would change and asks first.
+- **Set up Titrate**: runs `titrate install` in a terminal, with the sharing between sessions if you tick it. Titrate shows what it would change and asks first.
 
 ## Install
 
 1. Install this extension and open the Titrate panel in the activity bar.
 2. No Titrate yet? Press **Install Titrate**. The install command is typed into a terminal, and nothing runs until you press Enter.
-3. Press **Set up Titrate** to connect your AI tools.
+3. Press **Set up Titrate** to connect your AI tools. Tick **Share work between AI sessions** to see them in the panel.
 
-Sessions appear once they share their work through Titrate, which is off until you turn it on: see [Work in several sessions](https://invincible2511.github.io/titrate/how-to/work-in-several-sessions/).
+Sessions appear once they share their work through Titrate, which is off until you turn it on. Start new sessions afterwards. More in [Work in several sessions](https://invincible2511.github.io/titrate/how-to/work-in-several-sessions/).
 
 You need VS Code 1.100 and Titrate 0.10.0, or newer. If your Titrate is older, update it the way you installed it: `uv tool upgrade titrate-ai`, `pipx upgrade titrate-ai`, `pip install --upgrade titrate-ai`, `npm install -g titrate-ai@latest`, `brew upgrade titrate` or `scoop update titrate`.
 
