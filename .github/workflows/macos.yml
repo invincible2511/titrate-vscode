@@ -31,3 +31,13 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: npm run test:vscode
+        timeout-minutes: 8
+      # The only way to see what VS Code was waiting for.
+      - name: Picture of the screen
+        if: failure()
+        run: screencapture -x screen.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: screen
+          path: screen.png

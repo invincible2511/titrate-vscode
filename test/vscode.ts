@@ -64,6 +64,8 @@ try {
     extensionTestsPath: suite,
     extensionTestsEnv: { ...env, ...more },
     launchArgs: [at("test.code-workspace"), "--disable-extensions", "--disable-gpu",
+      // the throwaway home has no keychain, and macOS would ask about that in a dialog that nobody answers
+      "--use-inmemory-secretstorage",
       // a window that is covered or minimised must go on working
       "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
       `--user-data-dir=${at("profile")}`,
