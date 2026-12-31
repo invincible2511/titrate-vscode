@@ -40,7 +40,11 @@ else if (what === "coord stop") {
 else if (args[0] === "route") print(state.skills);
 else if (what === "memory where") print({ visible: ["here", "global"] });
 else if (what === "memory read") {
-  if (args[2] === "get") print({ ok: true, note: { id: "n1", text: "the text of a note" } });
+  if (state.memory === "off") {
+    print({ ok: false, error: "memory is off; turn it on with: titrate memory on" });
+    process.exitCode = 1;
+  } else if (args[2] === "get") print({ ok: true, note: { id: "n1", text: "the text of a note" } });
+  else if (args[2] === "list") print({ ok: true, items: [{ id: "n1", title: "A note", type: "decision", modified: "2026-12-30T12:00:00+00:00" }] });
   else print({ ok: true, items: [{ id: "n1", title: "A note", snippet: "text" }] });
 } else if (args[0] === "ui") {
   fs.writeFileSync(path.join(folder, "ui.pid"), String(process.pid));

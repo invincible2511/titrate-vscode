@@ -136,12 +136,24 @@ describe("reading answers", () => {
   });
   test("status, leaving out what is damaged", () => {
     assert.deepEqual(core.parseStatus(JSON.stringify(good)), {
-      project: "c:/work/app", paused: false, waiting: 1, stopped: [{ name: "old", label: "old" }],
+      project: "c:/work/app", paused: false, waiting: 1, wants: [], stopped: [{ name: "old", label: "old" }],
       sessions: [
         { name: "api", label: "Fix the login", tool: "claude-code", seen: 2, claims: [{ path: "src/a.ts", until: 5, reason: "x" }] },
         { name: "bare", label: "bare", tool: "", seen: 0, claims: [] },
       ],
     });
+  });
+  test("a file that two sessions want, each by its title", () => {
+    const sessions = [{ name: "api" }, { name: "web" }];
+    const held = [{ name: "api", path: "src" }, { name: "api", path: "src/a.ts" }, { name: "gone" }, 5];
+    const wants = [{ name: "web", path: "src/a.ts", at: 1, held }, { name: "web", path: "b", held: [] }, { name: "--x", path: "c", held },
+      { name: "web", path: 7, held }, { name: "web", path: "d" }, null];
+    assert.deepEqual(core.parseStatus(JSON.stringify({ project: "p", sessions, wants, labels: { api: "Fix\nthe login" } })).wants,
+      [{ path: "src/a.ts", names: ["web"], by: ["web"], holders: ["Fix the login"] }]);
+    const two = [{ name: "web", path: "a", held }, { name: "cli", path: "a", held }];
+    assert.deepEqual(core.parseStatus(JSON.stringify({ project: "p", sessions: [...sessions, { name: "cli" }], wants: two })).wants,
+      [{ path: "a", names: ["web", "cli"], by: ["web", "cli"], holders: ["api"] }]);
+    assert.deepEqual(core.parseStatus(JSON.stringify({ project: "p", sessions, wants: "none" })).wants, []);
   });
   test("an answer of another shape is an error with a plain message", () => {
     for (const bad of ["", "No sessions", "null", "[]", "{}", '{"project":1,"sessions":[]}', '{"project":"x","sessions":{}}', "{", '"x"']) {
@@ -161,8 +173,10 @@ describe("reading answers", () => {
   test("skills and notes", () => {
     assert.deepEqual(core.parseSkills('[{"name":"sql","summary":"Tune\\nit","path":"/x/SKILL.md"},{"name":""},4]'),
       [{ name: "sql", summary: "Tune it", path: "/x/SKILL.md" }]);
-    assert.deepEqual(core.parseNotes('{"ok":true,"items":[{"id":"a","title":null,"snippet":"s"},{"title":"no id"}]}'),
-      [{ id: "a", title: "Untitled", snippet: "s" }]);
+    assert.deepEqual(core.parseNotes('{"ok":true,"items":[{"id":"a","title":null,"snippet":"s","modified":"soon"},{"title":"no id"}]}'),
+      [{ id: "a", title: "Untitled", snippet: "s", type: "", changed: 0 }]);
+    assert.deepEqual(core.parseNotes('{"items":[{"id":"b","title":"T","type":"decision","modified":"1970-01-02T00:00:00+00:00"}]}'),
+      [{ id: "b", title: "T", snippet: "", type: "decision", changed: 86400 }]);
   });
   test("text from sessions cannot hide anything or become a link or an icon", () => {
     assert.equal(core.plain("a\u202eb\u0000c\u200bd\r\ne"), "a b c d e");

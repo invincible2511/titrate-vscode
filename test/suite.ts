@@ -45,6 +45,10 @@ function watch(): void {
 }
 
 const lines = () => shown?.lines() ?? [];
+const badge = async (...parts: string[]) => {
+  const found = await shown?.marks.provideFileDecoration(vscode.Uri.file(path.join(box, ...parts)), new vscode.CancellationTokenSource().token);
+  return found && [found.badge, found.tooltip];
+};
 const session = (name: string) => lines().find((l) => l.session?.name === name);
 
 /** Presses Enter until it has worked: the list on the screen is a moment behind the one here. */
@@ -93,9 +97,54 @@ const tests: [string, () => Promise<void>][] = [
     await vscode.commands.executeCommand(line.command.command, ...((line.command.arguments ?? []) as unknown[]));
     await until("the file is open", () => vscode.window.activeTextEditor?.document.uri.fsPath.endsWith("a.txt") === true);
   }],
+  ["a held file is marked, and the status bar says who holds the open one", async () => {
+    assert.deepEqual(await badge("one", "src", "a.txt"), ["AI", "Held by api"]);
+    assert.equal(await badge("one", "src"), undefined);
+    assert.match(shown?.holder.text ?? "", /api$/);
+    assert.match(shown?.holder.tooltip as string, /AI session api holds this file/);
+    const settings = vscode.workspace.getConfiguration("titrate");
+    await settings.update("markHeldFiles", false, vscode.ConfigurationTarget.Global);
+    await until("the mark is gone", async () => (await badge("one", "src", "a.txt")) === undefined, 20);
+    await settings.update("markHeldFiles", undefined, vscode.ConfigurationTarget.Global);
+    await until("the mark is back", async () => (await badge("one", "src", "a.txt")) !== undefined, 20);
+  }],
   ["the view opens from the status bar", async () => {
     await vscode.commands.executeCommand(shown?.bar.command as string);
     await until("it is visible", () => shown?.view.visible === true);
+  }],
+  ["the newest notes: only while they are open, once, and as text", async () => {
+    const lists = () => asked("memory", "read", "list");
+    const notes = () => shown?.notes().lines ?? [];
+    if (!real) {
+      await run("refresh");
+      assert.equal(lists().length, 0); // closed until someone opens it
+    }
+    await vscode.commands.executeCommand("titrate.notes.focus");
+    if (real) return until("it says that memory is off", () => shown?.notes().state === "off");
+    await until("a note is there", () => notes()[0]?.label === "A note");
+    assert.deepEqual(lists()[0]?.args, ["memory", "read", "list", "--limit=20", "--ns=here", "--ns=global"]);
+    assert.match(String(notes()[0]?.description), /^decision, .*30/);
+    assert.equal(lists().length, 1);
+    await vscode.commands.executeCommand("workbench.view.explorer");
+    await until("it is hidden", () => shown?.notesView.visible === false, 20);
+    await vscode.commands.executeCommand("titrate.notes.focus");
+    await until("it is back", () => shown?.notesView.visible === true, 20);
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(lists().length, 1);
+    const open = notes()[0]?.command;
+    assert.ok(open);
+    await vscode.commands.executeCommand(open.command, ...((open.arguments ?? []) as unknown[]));
+    await until("it is open", () => vscode.window.activeTextEditor?.document.getText() === "the text of a note");
+    writeState(state, { memory: "off" });
+    await run("refresh");
+    assert.deepEqual(shown?.notes(), { state: "off", lines: [] });
+    assert.equal(shown.notesView.message, "");
+    // switched on elsewhere: opening the notes again is enough, and does not ask about the sessions
+    writeState(state);
+    await vscode.commands.executeCommand("workbench.view.explorer");
+    await until("it is hidden", () => shown?.notesView.visible === false, 20);
+    await vscode.commands.executeCommand("titrate.notes.focus");
+    await until("they are back", () => notes().length === 1, 20);
   }],
   ["skill search opens the skill", async () => {
     await run("searchSkills");
@@ -169,6 +218,41 @@ const tests: [string, () => Promise<void>][] = [
     assert.deepEqual(all[1]?.children.map((l) => l.command?.command), [undefined, undefined, "revealInExplorer"]);
     assert.match(shown?.bar.text ?? "", /\$\(clock\) 2$/);
     assert.match(String(shown?.view.message), /paused/);
+  }],
+  ["two sessions that want one file: a line, and a notice once", async () => {
+    if (real) return;
+    const held = [{ name: "api", path: "src", until: 9e9 }];
+    const sessions = [{ name: "api", tool: "x", seen: 1, claims: claims("src") }, ...["web", "cli"].map((name) => ({ name, tool: "x", seen: 1, claims: [] }))];
+    const labels = { api: "Fix the login" };
+    const want = (name: string) => ({ name, path: "src/a.txt", at: 1, held });
+    const status = { sessions, wants: [want("web")], stopped: [], held: [], labels };
+    const notices = () => seen.said.filter((s) => /^"web".* want/.test(s));
+    writeState(state, { status });
+    await run("refresh");
+    await run("refresh");
+    assert.deepEqual(notices(), ["\"web\" wants src/a.txt, and \"Fix the login\" holds it."]);
+    assert.equal(lines()[0]?.label, "2 sessions want src/a.txt");
+    assert.equal(lines()[0]?.command?.command, "titrate.dashboard");
+    assert.match(shown?.bar.tooltip as string, /1 file wanted by more than one session/);
+    writeState(state, { status: { ...status, wants: [want("web"), want("cli")] } });
+    await run("refresh");
+    assert.equal(seen.said.at(-1), "\"web\" and \"cli\" want src/a.txt, and \"Fix the login\" holds it.");
+    assert.deepEqual(lines().map((l) => l.label).filter((l) => typeof l === "string" && l.includes("want")), ["3 sessions want src/a.txt"]);
+    assert.match(shown?.bar.tooltip as string, /1 file wanted by more/);
+    // the folder is held, so an open file in it is too
+    await vscode.window.showTextDocument(vscode.Uri.file(path.join(box, "one", "src", "a.txt")));
+    await until("it says who", () => shown?.holder.text.endsWith("Fix the login") === true, 20);
+    assert.deepEqual(await badge("one", "src"), ["AI", "Held by Fix the login"]);
+    writeState(state, { status: { ...status, wants: [] } });
+    await run("refresh");
+    const settings = vscode.workspace.getConfiguration("titrate");
+    await settings.update("notifyOnConflict", false, vscode.ConfigurationTarget.Global);
+    writeState(state, { status });
+    await run("refresh");
+    assert.equal(notices().length, 2);
+    await settings.update("notifyOnConflict", undefined, vscode.ConfigurationTarget.Global);
+    writeState(state, { status: { ...status, wants: [] } });
+    await run("refresh");
   }],
   ["two projects are kept apart", async () => {
     if (real) return;

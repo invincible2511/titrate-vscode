@@ -2,6 +2,18 @@
 
 Notable changes to Titrate for VS Code. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-31
+
+### Added
+
+- Files that an AI session holds are marked with AI in the Explorer, with the session's title. When you open one, the status bar names the session. The setting `titrate.markHeldFiles` turns both off.
+- A notice when two sessions want the same file, with a button to the dashboard, where you decide who gets it. The panel and the status bar show it until it is settled. **Do not show again**, or the setting `titrate.notifyOnConflict`, turns the notice off.
+- A Notes part in the panel, closed until you open it, with the 20 newest notes for this project. Click one to read it, or search them all.
+
+### Changed
+
+- Search notes moved from the menu of the sessions to the Notes part of the panel. It is still in the command palette.
+
 ## [0.2.1] - 2026-12-29
 
 ### Added

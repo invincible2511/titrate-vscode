@@ -4,16 +4,20 @@
 
 The extension has no logic of its own: it runs the `titrate` command on your computer and shows the answer.
 
-![The panel in VS Code: three AI sessions by their title, each with the files it is editing](docs/sessions.png)
+![The Titrate panel in VS Code: three AI sessions by their title with the files they are editing, one file that two of them want, and the newest notes](docs/sessions.png)
 
 ## What you get
 
 - **Status bar**: how many AI sessions are at work in this folder, and how many heavy commands are waiting on this computer. Click it to open the panel.
 - **AI sessions panel**: each session by its title, with the files it has claimed. Click a file to open it. Only files inside your open folder can be opened.
+- **Marks in the Explorer**: a file that an AI session holds gets the letters AI. Point at it to see which session. When you open such a file, the status bar names the session too.
+- **A notice when two sessions want the same file**, with a button to the dashboard, where you decide who gets it. It comes once for each clash.
 - **Search skills**: describe your task or type a name, and open the skill that fits.
-- **Search notes**: when Titrate's memory is on, find and read your notes for this project.
+- **Notes**: when Titrate's memory is on, the 20 newest notes for this project, or for the first one if several folders are open. Click one to read it, or search them all.
 - **Open dashboard**: opens in a window of its own or in your browser. It stops when you close VS Code; close its window yourself.
 - **Install and set up Titrate** with one button, after you have seen what it does and agreed.
+
+![The Explorer with files marked AI, a notice that two sessions want the same file, and the session that holds the open file in the status bar](docs/files.png)
 
 ![Search skills: the request "make this SQL query faster" finds sql-pro first](docs/skills.png)
 
@@ -75,7 +79,7 @@ Neither ends the AI session itself, so close it in its own window first. Neither
 - It does nothing in a folder you have not trusted.
 - It never runs a `titrate` that lies inside your open folder. If you open your whole home folder, that includes the usual place of the command, and the panel says so.
 - Commands are started directly, not through a shell. The one exception is the installer of uv, which is a script. Text from AI sessions is shown as plain text.
-- It asks Titrate for news every 15 seconds while the panel is visible, otherwise once a minute, and only while the window has the focus.
+- It asks Titrate for news every 15 seconds while the panel is visible, otherwise once a minute, and only while the window has the focus. The marks and the notice come from the same answer. The newest notes are read only while the Notes part of the panel is open, and not at every refresh: when you open it, press Refresh or change something here.
 
 ## What it does not do
 
@@ -86,6 +90,8 @@ Neither ends the AI session itself, so close it in its own window first. Neither
 
 - `titrate.path`: the full path of the `titrate` command, if it is not on PATH or in a usual place. It is a setting for this computer, so a project cannot change it.
 - `titrate.removeWithExtension`: remove the Titrate that this extension installed when the extension is removed. On unless you switch it off.
+- `titrate.markHeldFiles`: mark files that an AI session holds, and name the session in the status bar. On unless you switch it off.
+- `titrate.notifyOnConflict`: show a notice when two sessions want the same file. On unless you switch it off, or press **Do not show again**.
 
 Questions and ideas are welcome in [issues](https://github.com/invincible2511/titrate-vscode/issues).
 

@@ -7,6 +7,8 @@ import { forgetGone, install, placesIn, readOwn, remove as removeTitrate, writeO
 
 const VISIBLE_EVERY = 15_000;
 const HIDDEN_EVERY = 60_000;
+const NOTES_EVERY = 60_000;
+const NOTES_TIMEOUT = 15_000; // the sessions wait for it
 const NOTE_SCHEME = "titrate-note";
 const UPDATE = "https://github.com/invincible2511/titrate-vscode#update-titrate";
 const PRIVACY = "https://github.com/invincible2511/titrate-vscode/blob/main/PRIVACY.md";
@@ -40,7 +42,18 @@ export class Line extends vscode.TreeItem {
 export interface Shown {
   view: vscode.TreeView<Line>;
   bar: vscode.StatusBarItem;
+  holder: vscode.StatusBarItem;
+  marks: vscode.FileDecorationProvider;
   lines: () => Line[];
+  notesView: vscode.TreeView<Line>;
+  notes: () => { state: string; lines: Line[] };
+}
+
+/** Who holds a file or folder of the open folders. */
+interface Mark {
+  who: string[];
+  isFolder: boolean;
+  path: string;
 }
 
 export function activate(context: vscode.ExtensionContext): Shown | undefined {
@@ -66,6 +79,120 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
   const bar = vscode.window.createStatusBarItem("titrate.sessions", vscode.StatusBarAlignment.Left);
   bar.name = "Titrate";
   bar.command = "titrate.sessions.focus";
+
+  const setting = (name: string) => vscode.workspace.getConfiguration("titrate").get(name, true);
+
+  // ---- Files that a session holds
+
+  let marks = new Map<string, Mark>();
+  const marked = new vscode.EventEmitter<vscode.Uri[]>();
+  const decorations: vscode.FileDecorationProvider = {
+    onDidChangeFileDecorations: marked.event,
+    provideFileDecoration: (uri) => {
+      const mark = marks.get(uri.toString());
+      return mark && new vscode.FileDecoration("AI", `Held by ${mark.who.join(" and ")}`);
+    },
+  };
+  const holder = vscode.window.createStatusBarItem("titrate.holder", vscode.StatusBarAlignment.Left);
+  holder.name = "Titrate: who holds this file";
+  holder.command = "titrate.sessions.focus";
+
+  function markHeld(): void {
+    const now = setting("markHeldFiles") ? held(lines) : new Map<string, Mark>();
+    const differs = [...new Set([...marks.keys(), ...now.keys()])]
+      .filter((k) => marks.get(k)?.who.join("\n") !== now.get(k)?.who.join("\n"));
+    marks = now;
+    if (differs.length) marked.fire(differs.map((k) => vscode.Uri.parse(k, true)));
+    showHolder();
+  }
+
+  /** Says who holds the file in the editor, itself or with its folder. */
+  function showHolder(): void {
+    const uri = vscode.window.activeTextEditor?.document.uri;
+    const who = uri?.scheme !== "file" ? [] : [...new Set([...marks.values()].flatMap((m) =>
+      path.relative(m.path, uri.fsPath) === "" || (m.isFolder && core.isInside(m.path, uri.fsPath)) ? m.who : []))];
+    if (!who.length) {
+      holder.hide();
+      return;
+    }
+    const text = `${who.length > 1 ? "AI sessions" : "AI session"} ${who.join(" and ")} ${who.length > 1 ? "hold" : "holds"} this file`;
+    holder.text = `$(account) ${core.plain(who.join(", "), 40)}`;
+    holder.tooltip = `Titrate: ${text}`;
+    holder.accessibilityInformation = { label: `Titrate: ${text}` };
+    holder.show();
+  }
+
+  // ---- Two sessions that want one file
+
+  let told = new Set<string>();
+
+  /** Once for each clash, until it is over. */
+  function tell(projects: Project[]): void {
+    const all = projects.flatMap((p) => p.status.wants.map((want) =>
+      ({ keys: want.names.map((name) => [p.status.project, name, want.path].join("\n")), want })));
+    const fresh = all.filter((w) => w.keys.some((k) => !told.has(k)));
+    told = new Set(all.flatMap((w) => w.keys));
+    const want = fresh[0]?.want;
+    if (!want || !setting("notifyOnConflict")) return;
+    const more = fresh.length > 1 ? ` ${some(fresh.length - 1, "more file")} like this.` : "";
+    const [open, never] = ["Open dashboard", "Do not show again"];
+    void vscode.window.showInformationMessage(
+      `${clash(want)}${more}`, open, never,
+    ).then(async (answer) => {
+      if (answer === open) return openDashboard();
+      if (answer) await vscode.workspace.getConfiguration("titrate").update("notifyOnConflict", false, vscode.ConfigurationTarget.Global);
+    }).then(undefined, (error: unknown) => vscode.window.showErrorMessage(message(error)));
+  }
+
+  // ---- The newest notes
+
+  let notes: Line[] = [];
+  let notesState = "";
+  let notesAt = 0; // 0 asks for them at the next refresh
+  const notesChanged = new vscode.EventEmitter<void>();
+  const notesView = vscode.window.createTreeView<Line>("titrate.notes", {
+    treeDataProvider: { onDidChangeTreeData: notesChanged.event, getTreeItem: (line) => line, getChildren: (line) => (line ? [] : notes) },
+  });
+
+  /** Only when someone looks at them: a question more at every refresh would be work for nothing. */
+  async function loadNotes(command: core.Command): Promise<void> {
+    if (notesAt || !notesView.visible) return;
+    notesAt = Date.now();
+    let problem = "";
+    try {
+      const args = ["memory", "read", "list", "--limit=20", ...(await namespaces(command, here(), NOTES_TIMEOUT))];
+      const found = core.parseNotes(await core.run(command, args, here(), NOTES_TIMEOUT));
+      notesState = "ready";
+      notes = found.map((note) => {
+        const line = new Line(note.title, note.id, "note");
+        const day = note.changed ? new Date(note.changed * 1000).toLocaleDateString([], { day: "numeric", month: "short" }) : "";
+        line.description = [note.type, day].filter(Boolean).join(", ");
+        line.tooltip = note.title;
+        // Always as text: a preview the user chose for Markdown would follow links and pictures in it.
+        line.command = { command: "vscode.openWith", title: "Open", arguments: [noteUri(note), "default"] };
+        return line;
+      });
+    } catch (error) {
+      notes = [];
+      notesState = message(error).startsWith("memory is off") ? "off" : "problem";
+      if (notesState === "problem") problem = message(error);
+    }
+    notesView.message = problem;
+    void vscode.commands.executeCommand("setContext", "titrate.notes", notesState);
+    notesChanged.fire();
+  }
+
+  /** The notes without the sessions, for when someone opens them or comes back from the dashboard. */
+  async function askNotes(): Promise<void> {
+    if (!notesView.visible || (notes.length && Date.now() - notesAt < NOTES_EVERY)) return;
+    notesAt = 0;
+    await refreshing; // which may have asked for them
+    if (notesAt || busy) return;
+    refreshing ??= find().then((state) => (state.kind === "ready" ? loadNotes(state.command) : undefined)).finally(() => {
+      refreshing = undefined;
+    });
+    await refreshing;
+  }
 
   // ---- The command
 
@@ -261,7 +388,7 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
   async function load(): Promise<void> {
     const state = await find();
     let note = state.kind === "problem" ? state.text : "";
-    const projects: { folder: string; name: string; status: core.Status }[] = [];
+    const projects: Project[] = [];
     if (state.kind === "ready") {
       try {
         const asked = new Set<string>();
@@ -283,23 +410,29 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
       note ||= `You paused the sharing between sessions in ${names}. Carry on with: titrate coord resume`;
     }
     const waiting = Math.max(0, ...projects.map((p) => p.status.waiting));
+    const wanted = projects.reduce((sum, p) => sum + p.status.wants.length, 0);
     const count = projects.reduce((sum, p) => sum + p.status.sessions.length, 0);
     const failed = note !== "" && !projects.length;
     // When Titrate is there and only fails to answer, the last answer stays, with the reason above it.
     if (!failed || state.kind !== "ready") lines = build(projects, waiting, old);
     view.message = note;
     changed.fire();
+    markHeld();
+    if (projects.length) tell(projects);
     void vscode.commands.executeCommand("setContext", "titrate.state", state.kind);
 
     const text = failed ? note : [
       `${some(count, "AI session")} at work in this ${folders().length > 1 ? "workspace" : "folder"}`,
+      ...(wanted ? [`${some(wanted, "file")} wanted by more than one session`] : []),
       ...(waiting ? [`${some(waiting, "heavy command")} waiting on this computer`] : []),
     ].join(", ");
-    bar.text = failed ? "$(warning) Titrate" : `$(organization) ${count}` + (waiting ? ` $(clock) ${waiting}` : "");
+    bar.text = failed ? "$(warning) Titrate"
+      : `$(organization) ${count}` + (wanted ? ` $(git-compare) ${wanted}` : "") + (waiting ? ` $(clock) ${waiting}` : "");
     bar.tooltip = `Titrate: ${text}`;
     bar.accessibilityInformation = { label: `Titrate: ${text}` };
     if (failed || projects.length) bar.show();
     else bar.hide();
+    if (state.kind === "ready" && !failed) await loadNotes(state.command);
   }
 
   function refresh(): Promise<void> {
@@ -314,11 +447,12 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
   /** After a change: an answer that was already on its way may be from before it. */
   async function refreshAgain(): Promise<void> {
     await refreshing;
+    notesAt = 0;
     await refresh();
   }
 
   function refreshIfDue(): void {
-    const every = view.visible ? VISIBLE_EVERY : HIDDEN_EVERY;
+    const every = view.visible || notesView.visible ? VISIBLE_EVERY : HIDDEN_EVERY;
     if (vscode.window.state.focused && Date.now() - last >= every) void refresh();
   }
 
@@ -445,14 +579,12 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
     let spaces: string[] | undefined;
     search("Search notes", "Words in your notes for this project", async (text) => {
       if (text.replace(/\s/g, "").length < 2) return [];
-      spaces ??= core.parseNamespaces(await core.run(command, ["memory", "where", "."], cwd)).map((n) => `--ns=${n}`);
+      spaces ??= await namespaces(command, cwd);
       const found = core.parseNotes(await core.run(command, ["memory", "read", "search", `--q=${text}`, ...spaces], cwd));
       return found.map((note) => ({ label: note.title, detail: note.snippet, alwaysShow: true, note }));
     }, async ({ note }) => {
       if (!note) return;
-      const name = note.title.replace(/[\\/]/g, " ");
-      const uri = vscode.Uri.from({ scheme: NOTE_SCHEME, path: `/${name}.md`, query: note.id });
-      await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri), { preview: true });
+      await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(noteUri(note)), { preview: true });
     });
   }
 
@@ -463,7 +595,13 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
   }, 1_000); // starting a program takes time that VS Code needs to start
   const timer = setInterval(refreshIfDue, 5_000);
   context.subscriptions.push(
-    changed, view, bar,
+    changed, view, bar, marked, holder, notesChanged, notesView,
+    vscode.window.registerFileDecorationProvider(decorations),
+    vscode.window.onDidChangeActiveTextEditor(showHolder),
+    notesView.onDidChangeVisibility(askNotes),
+    vscode.window.onDidChangeWindowState(({ focused }) => {
+      if (focused && !notes.length) void askNotes(); // memory may be on now
+    }),
     { dispose: () => { clearTimeout(first); clearInterval(timer); } },
     command("refresh", refreshAgain),
     command("searchSkills", () => withTitrate(searchSkills)),
@@ -481,6 +619,7 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
     vscode.workspace.onDidChangeWorkspaceFolders(refreshAgain),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("titrate.path")) void refreshAgain();
+      if (event.affectsConfiguration("titrate.markHeldFiles")) markHeld();
       if (event.affectsConfiguration("titrate.removeWithExtension")) remember({ remove: removes() });
     }),
     vscode.workspace.registerTextDocumentContentProvider(NOTE_SCHEME, {
@@ -491,14 +630,21 @@ export function activate(context: vscode.ExtensionContext): Shown | undefined {
       },
     }),
   );
-  return context.extensionMode === vscode.ExtensionMode.Test ? { view, bar, lines: () => lines } : undefined;
+  return context.extensionMode === vscode.ExtensionMode.Test
+    ? { view, bar, holder, marks: decorations, lines: () => lines, notesView, notes: () => ({ state: notesState, lines: notes }) } : undefined;
 }
 
 export function deactivate(): void {
   core.stopAll();
 }
 
-function build(projects: { folder: string; name: string; status: core.Status }[], waiting: number, old: string): Line[] {
+interface Project {
+  folder: string;
+  name: string;
+  status: core.Status;
+}
+
+function build(projects: Project[], waiting: number, old: string): Line[] {
   const lines = projects.flatMap(({ folder, name, status }) => {
     const root = core.projectRoot(folder);
     const session = (s: core.Session, live: boolean) => {
@@ -513,7 +659,14 @@ function build(projects: { folder: string; name: string; status: core.Status }[]
       status.stopped.map((s) => session({ ...s, tool: "", seen: 0, claims: [] }, false)), false);
     out.description = String(status.stopped.length);
     out.tooltip = "Put out by you. Purge also erases what Titrate kept about them.";
-    const all = [...status.sessions.map((s) => session(s, true)), ...(status.stopped.length ? [out] : [])];
+    const wanted = (w: core.Want) => {
+      const line = new Line(`${new Set([...w.by, ...w.holders]).size} sessions want ${core.plain(w.path)}`, `${status.project}\nwant\n${w.path}`, "git-compare");
+      line.description = "decide in the dashboard";
+      line.tooltip = clash(w);
+      line.command = { command: "titrate.dashboard", title: "Open dashboard" };
+      return line;
+    };
+    const all = [...status.wants.map(wanted), ...status.sessions.map((s) => session(s, true)), ...(status.stopped.length ? [out] : [])];
     if (projects.length === 1) return all;
     return [new Line(name, status.project, "folder").holds(all, true)].filter(() => all.length);
   });
@@ -549,6 +702,28 @@ function claim(session: Line, root: string, c: core.Session["claims"][number], i
     ...(found ? [] : ["not a file in the open folder"]),
   ].join(", ");
   return line;
+}
+
+/** The files and folders below the sessions' lines, by their address. */
+function held(lines: Line[], who?: string, found = new Map<string, Mark>()): Map<string, Mark> {
+  for (const line of lines) {
+    if (who !== undefined && line.resourceUri) {
+      const key = line.resourceUri.toString();
+      const mark = found.get(key) ?? { who: [], isFolder: line.iconPath === vscode.ThemeIcon.Folder, path: line.resourceUri.fsPath };
+      if (!mark.who.includes(who)) mark.who.push(who);
+      found.set(key, mark);
+    }
+    held(line.children, line.session?.label, found);
+  }
+  return found;
+}
+
+async function namespaces(command: core.Command, cwd: string, timeout?: number): Promise<string[]> {
+  return core.parseNamespaces(await core.run(command, ["memory", "where", "."], cwd, timeout)).map((n) => `--ns=${n}`);
+}
+
+function noteUri(note: core.Note): vscode.Uri {
+  return vscode.Uri.from({ scheme: NOTE_SCHEME, path: `/${note.title.replace(/[\\/]/g, " ")}.md`, query: note.id });
 }
 
 interface Item extends vscode.QuickPickItem {
@@ -616,6 +791,11 @@ function place(): Place {
 
 function message(error: unknown): string {
   return error instanceof Error ? core.plain(error.message, 400) : "Something went wrong.";
+}
+
+function clash(want: core.Want): string {
+  const names = (labels: string[], verb: string) => `${labels.map((n) => `"${n}"`).join(" and ")} ${verb}${labels.length > 1 ? "" : "s"}`;
+  return `${names(want.by, "want")} ${core.plain(want.path)}, and ${names(want.holders, "hold")} it.`;
 }
 
 function some(count: number, what: string): string {

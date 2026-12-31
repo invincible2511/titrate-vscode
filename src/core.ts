@@ -252,9 +252,20 @@ export interface Status {
   sessions: Session[];
   /** Sessions the user put out. Purge still finds them. */
   stopped: { name: string; label: string }[];
+  /** Files that sessions want while others hold them, each file once. */
+  wants: Want[];
   paused: boolean;
   /** Heavy commands held back on this computer, whatever the project. */
   waiting: number;
+}
+
+export interface Want {
+  path: string;
+  /** Short names of those who want it, for telling a new clash from a known one. */
+  names: string[];
+  /** Their labels, and the labels of those who hold it. */
+  by: string[];
+  holders: string[];
 }
 
 export interface Skill {
@@ -266,7 +277,10 @@ export interface Skill {
 export interface Note {
   id: string;
   title: string;
+  /** From a search. The list of the newest notes has a type and a time instead. */
   snippet: string;
+  type: string;
+  changed: number;
 }
 
 const UNREADABLE = "Titrate's answer could not be read.";
@@ -310,19 +324,35 @@ function distinct(sessions: Session[]): Session[] {
 export function parseStatus(text: string): Status {
   const data = parse(text);
   if (!isRecord(data) || typeof data.project !== "string" || !Array.isArray(data.sessions)) throw new Error(UNREADABLE);
+  const sessions = distinct(records(data.sessions).flatMap((s) =>
+    isSessionName(s.name)
+      ? [{
+          name: s.name,
+          label: label(data.labels, s.name, toolAndStart(plain(s.tool, 40), time(s.started), s.name)),
+          tool: plain(s.tool, 40),
+          seen: time(s.seen),
+          claims: records(s.claims).flatMap((c) =>
+            typeof c.path === "string" && c.path ? [{ path: c.path, until: time(c.until), reason: plain(c.reason) }] : []),
+        }]
+      : []));
+  const called = (name: unknown) => sessions.find((s) => s.name === name)?.label;
+  const wants = new Map<string, Want>();
+  for (const w of records(data.wants)) {
+    const by = called(w.name);
+    const holders = records(w.held).flatMap((h) => called(h.name) ?? []);
+    if (typeof w.name !== "string" || typeof w.path !== "string" || !w.path || !by || !holders.length) continue;
+    const known = wants.get(w.path);
+    wants.set(w.path, {
+      path: w.path,
+      names: [...(known?.names ?? []), w.name],
+      by: [...(known?.by ?? []), by],
+      holders: [...new Set([...(known?.holders ?? []), ...holders])],
+    });
+  }
   return {
     project: data.project,
-    sessions: distinct(records(data.sessions).flatMap((s) =>
-      isSessionName(s.name)
-        ? [{
-            name: s.name,
-            label: label(data.labels, s.name, toolAndStart(plain(s.tool, 40), time(s.started), s.name)),
-            tool: plain(s.tool, 40),
-            seen: time(s.seen),
-            claims: records(s.claims).flatMap((c) =>
-              typeof c.path === "string" && c.path ? [{ path: c.path, until: time(c.until), reason: plain(c.reason) }] : []),
-          }]
-        : [])),
+    sessions,
+    wants: [...wants.values()],
     stopped: Array.isArray(data.stopped) ? data.stopped.filter(isSessionName).map((name) => ({ name, label: label(data.labels, name) })) : [],
     paused: data.paused === true,
     waiting: Array.isArray(data.held) ? data.held.length : 0,
@@ -342,7 +372,11 @@ export function parseNotes(text: string): Note[] {
   const data = parse(text);
   if (!isRecord(data) || !Array.isArray(data.items)) throw new Error(UNREADABLE);
   return records(data.items).flatMap((n) =>
-    typeof n.id === "string" && n.id ? [{ id: n.id, title: plain(n.title) || "Untitled", snippet: plain(n.snippet, 400) }] : []);
+    typeof n.id === "string" && n.id ? [{
+        id: n.id, title: plain(n.title) || "Untitled", snippet: plain(n.snippet, 400), type: plain(n.type, 40),
+        changed: typeof n.modified === "string" ? time(Date.parse(n.modified) / 1000) : 0,
+      }]
+      : []);
 }
 
 export function parseNoteText(text: string): string {

@@ -1,12 +1,12 @@
 # Privacy policy
 
-This covers the extension Titrate for VS Code. Last changed: 29 December 2026.
+This covers the extension Titrate for VS Code. Last changed: 31 December 2026.
 
 **The extension collects nothing about you and sends nothing to us.** There is no telemetry and no account, and we run no server.
 
 ## What it reads and shows
 
-It runs the `titrate` command on your computer and shows the answer: the titles of your AI sessions, the files they have claimed, skills, and your notes when you search them. All of it stays on your computer.
+It runs the `titrate` command on your computer and shows the answer: the titles of your AI sessions, the files they have claimed, skills, and your notes while the Notes part of the panel is open or when you search them. All of it stays on your computer.
 
 ## When it uses the internet
 

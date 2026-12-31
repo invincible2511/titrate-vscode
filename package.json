@@ -46,6 +46,17 @@
           "default": true,
           "scope": "machine",
           "description": "When this extension installed Titrate, remove Titrate too when the extension is removed. Your notes always stay. A Titrate that was there before is never removed."
+        },
+        "titrate.markHeldFiles": {
+          "type": "boolean",
+          "default": true,
+          "description": "Mark files that an AI session holds with AI in the Explorer, and show who holds the open file in the status bar."
+        },
+        "titrate.notifyOnConflict": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Show a notice when an AI session wants a file that another one holds."
         }
       }
     },
@@ -53,7 +64,10 @@
       "activitybar": [{ "id": "titrate", "title": "Titrate", "icon": "media/titrate.svg" }]
     },
     "views": {
-      "titrate": [{ "id": "titrate.sessions", "name": "AI sessions", "icon": "media/titrate.svg", "contextualTitle": "Titrate" }]
+      "titrate": [
+        { "id": "titrate.sessions", "name": "AI sessions", "icon": "media/titrate.svg", "contextualTitle": "Titrate" },
+        { "id": "titrate.notes", "name": "Notes", "icon": "media/titrate.svg", "contextualTitle": "Titrate", "visibility": "collapsed", "when": "titrate.state == ready && workspaceFolderCount != 0" }
+      ]
     },
     "viewsWelcome": [
       {
@@ -70,6 +84,16 @@
         "view": "titrate.sessions",
         "when": "titrate.state == ready && workspaceFolderCount != 0",
         "contents": "No AI sessions have joined in this project.\nSessions show up here once they share their work through Titrate. [How to turn that on](https://invincible2511.github.io/titrate/how-to/work-in-several-sessions/)\n[Set up Titrate](command:titrate.setup)\n[Search skills](command:titrate.searchSkills)\n[Open dashboard](command:titrate.dashboard)"
+      },
+      {
+        "view": "titrate.notes",
+        "when": "titrate.notes == ready",
+        "contents": "No notes for this project yet. Your AI tools save them as you work, and you can add your own in the dashboard.\n[Open dashboard](command:titrate.dashboard)\n[Look again](command:titrate.refresh)"
+      },
+      {
+        "view": "titrate.notes",
+        "when": "titrate.notes == off",
+        "contents": "Memory is off, so your AI tools keep no notes. You can switch it on in the dashboard, under Settings.\n[Open dashboard](command:titrate.dashboard)\n[Look again](command:titrate.refresh)"
       }
     ],
     "walkthroughs": [
@@ -109,7 +133,7 @@
     "commands": [
       { "command": "titrate.refresh", "category": "Titrate", "title": "Refresh", "icon": "$(refresh)" },
       { "command": "titrate.searchSkills", "category": "Titrate", "title": "Search skills", "icon": "$(search)" },
-      { "command": "titrate.searchNotes", "category": "Titrate", "title": "Search notes" },
+      { "command": "titrate.searchNotes", "category": "Titrate", "title": "Search notes", "icon": "$(search)" },
       { "command": "titrate.dashboard", "category": "Titrate", "title": "Open dashboard", "icon": "$(dashboard)" },
       { "command": "titrate.setup", "category": "Titrate", "title": "Set up Titrate" },
       { "command": "titrate.install", "category": "Titrate", "title": "Install Titrate" },
@@ -127,7 +151,8 @@
         { "command": "titrate.searchSkills", "when": "view == titrate.sessions", "group": "navigation@1" },
         { "command": "titrate.dashboard", "when": "view == titrate.sessions", "group": "navigation@2" },
         { "command": "titrate.refresh", "when": "view == titrate.sessions", "group": "navigation@3" },
-        { "command": "titrate.searchNotes", "when": "view == titrate.sessions", "group": "1_more@1" },
+        { "command": "titrate.searchNotes", "when": "view == titrate.notes", "group": "navigation@1" },
+        { "command": "titrate.refresh", "when": "view == titrate.notes", "group": "navigation@2" },
         { "command": "titrate.setup", "when": "view == titrate.sessions", "group": "1_more@2" },
         { "command": "titrate.update", "when": "view == titrate.sessions && titrate.state == ready", "group": "1_more@3" },
         { "command": "titrate.remove", "when": "view == titrate.sessions && titrate.state == ready", "group": "2_remove@1" }
