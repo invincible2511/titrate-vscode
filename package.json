@@ -2,7 +2,7 @@
   "name": "titrate",
   "displayName": "Titrate",
   "description": "See the AI sessions at work in your project, the files they hold and the skills you can use. A companion for the free Titrate toolkit.",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "publisher": "invincible2511",
   "license": "MIT",
   "private": true,
